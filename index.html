@@ -1292,25 +1292,31 @@
         };
       }
 
+      function _toSafeEntries(raw) {
+        const arr = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+        return arr.filter(g => g && typeof g === 'object' && (String(g.peice ?? '').trim() !== '' || String(g.date ?? '').trim() !== ''));
+      }
+
       function getStageComeEntries(row, dept) {
+        if (!row) return [];
         if (dept === 'fabrication') {
           return (row.peice || row.date) ? [{ date: row.date || '', peice: row.peice || '' }] : [];
         }
         if (dept === 'tanki') {
-          return (row.fabrication?.goneEntries || []).filter(g => (g.peice || '').trim() !== '' || (g.date || '').trim() !== '');
+          return _toSafeEntries(row.fabrication?.goneEntries);
         }
         if (dept === 'washing') {
-          return (row.tanki?.goneEntries || []).filter(g => (g.peice || '').trim() !== '' || (g.date || '').trim() !== '');
+          return _toSafeEntries(row.tanki?.goneEntries);
         }
         if (dept === 'packing') {
-          return (row.washing?.goneEntries || []).filter(g => (g.peice || '').trim() !== '' || (g.date || '').trim() !== '');
+          return _toSafeEntries(row.washing?.goneEntries);
         }
         return [];
       }
 
       function getStageTotals(row, dept) {
         const comeList = getStageComeEntries(row, dept);
-        const goneList = (row[dept]?.goneEntries || []).filter(g => (g.peice || '').trim() !== '' || (g.date || '').trim() !== '');
+        const goneList = _toSafeEntries(row?.[dept]?.goneEntries);
         const come = comeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
         const gone = goneList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
         return { come, gone, balance: come - gone, comeList, goneList };
@@ -2600,8 +2606,8 @@
             const rb = getDeptRowValues(type, b, name, meta.entries?.[b.id] || {}).rate || 0;
             if (ra !== rb) return sortBy === 'rate_asc' ? (ra - rb) : (rb - ra);
           } else if (sortBy === 'washing') {
-            const wa = (type === 'washing' ? (a.washing?.washingType || '') : (a.washing?.name || a.washing?.washingType || '')).trim().toLowerCase();
-            const wb = (type === 'washing' ? (b.washing?.washingType || '') : (b.washing?.name || b.washing?.washingType || '')).trim().toLowerCase();
+            const wa = String(type === 'washing' ? (a.washing?.washingType || '') : (a.washing?.name || a.washing?.washingType || '')).trim().toLowerCase();
+            const wb = String(type === 'washing' ? (b.washing?.washingType || '') : (b.washing?.name || b.washing?.washingType || '')).trim().toLowerCase();
             if (wa !== wb) return wa.localeCompare(wb);
           }
           const ka = parseLotSortKey(a.lotNo);
@@ -2621,21 +2627,36 @@
         document.getElementById('hisabSaveBtn').classList.toggle('hidden', appMode === 'view' || !rc.isAdmin);
         overlay.classList.remove('hidden');
         overlay.classList.add('flex');
-        renderHisabContent();
+        try {
+          renderHisabContent();
+        } catch (err) {
+          console.error('openHisabOverlay error:', err);
+          showToast('Hisab load error: ' + (err?.message || err));
+        }
       }
 
       function renderHisabContent() {
         const { type, name } = currentHisab;
         if (!type || !name) return;
 
-        if (!state.hisabMeta[type]) state.hisabMeta[type] = {};
-        if (!state.hisabMeta[type][name]) {
+        if (!state.hisabMeta || typeof state.hisabMeta !== 'object') state.hisabMeta = {};
+        if (!state.hisabMeta[type] || typeof state.hisabMeta[type] !== 'object') state.hisabMeta[type] = {};
+        if (!state.hisabMeta[type][name] || typeof state.hisabMeta[type][name] !== 'object') {
           state.hisabMeta[type][name] = { lastBalance: '', entries: {}, paymentRows: [], draftRows: [] };
         }
         const meta = state.hisabMeta[type][name];
+        if (!meta.entries || typeof meta.entries !== 'object') meta.entries = {};
+        if (meta.paymentRows && !Array.isArray(meta.paymentRows) && typeof meta.paymentRows === 'object') {
+          meta.paymentRows = Object.values(meta.paymentRows);
+        }
         if (!Array.isArray(meta.paymentRows)) meta.paymentRows = [];
+        meta.paymentRows = meta.paymentRows.filter(x => x && typeof x === 'object');
+        if (meta.draftRows && !Array.isArray(meta.draftRows) && typeof meta.draftRows === 'object') {
+          meta.draftRows = Object.values(meta.draftRows);
+        }
         if (!Array.isArray(meta.draftRows)) meta.draftRows = [];
-        if (!meta.ignoredDbPayments) meta.ignoredDbPayments = {};
+        meta.draftRows = meta.draftRows.filter(x => x && typeof x === 'object');
+        if (!meta.ignoredDbPayments || typeof meta.ignoredDbPayments !== 'object') meta.ignoredDbPayments = {};
 
         // Migrate any old per-lot payments into paymentRows once
         Object.keys(meta.entries || {}).forEach(k => {
@@ -2658,8 +2679,8 @@
 
         // Sort independent paymentRows by date ascending (blank dates at end)
         meta.paymentRows.sort((a, b) => {
-          const da = (a.date || '').trim();
-          const db = (b.date || '').trim();
+          const da = String(a?.date || '').trim();
+          const db = String(b?.date || '').trim();
           if (!da && !db) return 0;
           if (!da) return 1;
           if (!db) return -1;
@@ -2802,8 +2823,8 @@
 
         const daybookPayRows = getDaybookPaymentsForName(name);
         const combinedPayList = [
-          ...daybookPayRows.map(d => ({ dbId: d.dbId, date: d.date, payment: d.payment, isDaybook: true, ignored: !!meta.ignoredDbPayments[d.dbId] })),
-          ...meta.paymentRows.map((pr, pIdx) => ({ date: pr.date || '', payment: pr.payment || '', isDaybook: false, pIdx, ignored: !!pr.ignored }))
+          ...daybookPayRows.map(d => ({ dbId: d.dbId, date: String(d.date || ''), payment: d.payment, isDaybook: true, ignored: !!meta.ignoredDbPayments[d.dbId] })),
+          ...meta.paymentRows.map((pr, pIdx) => ({ date: String(pr.date || ''), payment: pr.payment || '', isDaybook: false, pIdx, ignored: !!pr.ignored }))
         ].sort((a, b) => (!a.date && !b.date) ? 0 : (!a.date ? 1 : (!b.date ? -1 : a.date.localeCompare(b.date))));
 
         const payRowsHtml = combinedPayList.map((pr, dispIdx) => {
@@ -3376,6 +3397,7 @@
         const { type, name, isSavedView } = currentHisab;
         if (!type || !name || isSavedView) return;
         const meta = state.hisabMeta[type]?.[name] || { lastBalance: '', entries: {} };
+        if (!meta.entries || typeof meta.entries !== 'object') meta.entries = {};
         const matchingRows = getUnpaidDeptRows(type, name);
         const ignoredIds = new Set(matchingRows.filter(r => Boolean(meta.entries[r.id] && meta.entries[r.id].ignored)).map(r => r.id));
         const included = matchingRows.filter(r => !ignoredIds.has(r.id));
@@ -3928,14 +3950,15 @@
 
       function normalizeDaybookDay(dayVal, dtKey) {
         if (Array.isArray(dayVal)) {
-          return dayVal.map((item, idx) => {
-            if (item && item.party !== undefined) {
+          return dayVal.filter(item => item && typeof item === 'object').map((item, idx) => {
+            if (item.party !== undefined) {
               if (!item.id) item.id = 'db_' + (dtKey || 'd') + '_' + idx + '_' + Math.random().toString(36).slice(2, 5);
+              item.party = String(item.party || '').trim();
               return item;
             }
             return {
               id: item.id || ('db_' + (dtKey || 'd') + '_' + idx),
-              party: (item.name || item.party || '').trim(),
+              party: String(item.name || item.party || '').trim(),
               amount: Number(item.payment ?? item.amount) || 0,
               note: item.note || ''
             };
