@@ -3282,7 +3282,24 @@
           });
         });
 
+        let pendingDraftTarget = null;
+        area.querySelectorAll('[data-draft-field]').forEach(el => {
+          el.addEventListener('pointerdown', () => {
+            pendingDraftTarget = {
+              idx: parseInt(el.getAttribute('data-draft-idx'), 10),
+              field: el.getAttribute('data-draft-field')
+            };
+          });
+        });
+
         area.querySelectorAll('[data-draft-lot-input]').forEach(inp => {
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              pendingDraftTarget = null;
+              inp.dispatchEvent(new Event('change'));
+            }
+          });
           inp.addEventListener('change', (e) => {
             const dIdx = parseInt(e.target.getAttribute('data-draft-lot-input'), 10);
             const dr = meta.draftRows[dIdx];
@@ -3312,9 +3329,12 @@
                   else if (type === 'packing') targetRow.washing.goneEntries[0].peice = dr.come;
                 }
                 if (dr.gone) targetRow[type].goneEntries[0].peice = dr.gone;
+                if (dr.size) targetRow.size = dr.size;
+                if (dr.fabric) targetRow.fabric = dr.fabric;
                 if (dr.fabricationName) targetRow.fabrication.name = dr.fabricationName;
                 if (dr.washingName) targetRow.washing.name = dr.washingName;
                 if (dr.washingType) targetRow.washing.washingType = dr.washingType;
+                if (dr.packingName) targetRow.packing.name = dr.packingName;
                 if (dr.rate) targetRow[type].rate = dr.rate;
                 if (type === 'packing') applyJamaAutoClear(targetRow);
               } else {
@@ -3330,9 +3350,23 @@
             targetRow.updatedAt = Date.now();
             meta.draftRows.splice(dIdx, 1);
             deduplicateAndSortRows();
+            const finalRow = state.rows.find(r => (r.tableKey || 'Main') === tKey && normalizeLotNo(r.lotNo) === enteredLot) || targetRow;
+            const defaultNextField = isStageDept ? 'come' : 'peice';
+            const nextField = (pendingDraftTarget && pendingDraftTarget.idx === dIdx && pendingDraftTarget.field) ? pendingDraftTarget.field : defaultNextField;
+            pendingDraftTarget = null;
             saveLocalState();
             renderTable();
             renderHisabContent();
+            setTimeout(() => {
+              let nextEl = area.querySelector(`[data-hisab-lot-field="${nextField}"][data-lot-id="${finalRow.id}"]`)
+                || area.querySelector(`[data-hisab-field="${nextField}"][data-lot-id="${finalRow.id}"]`)
+                || area.querySelector(`[data-hisab-lot-field="${defaultNextField}"][data-lot-id="${finalRow.id}"]`);
+              if (nextEl) {
+                nextEl.scrollIntoView({ block: 'center', inline: 'nearest' });
+                nextEl.focus();
+                if (typeof nextEl.select === 'function') nextEl.select();
+              }
+            }, 0);
             showToast('Lot ' + enteredLot + ' Hisab me add ho gayi' + (isStageDept ? ' (Status: Clear)' : ''));
           });
         });
