@@ -944,7 +944,9 @@
         }
         if (r.packing.goneEntries.length === 0) r.packing.goneEntries.push({ date: '', peice: '', ripit: '' });
         STAGE_FLOW_ORDER.forEach(d => {
-          if (r[d]?.status === 'Clear' || r[d]?.paid) cascadePreviousStagesClear(r, d);
+          const st = r[d];
+          const hasEntry = st && (String(st.name || '').trim() !== '' || _toSafeEntries(st.goneEntries).length > 0);
+          if (st?.status === 'Clear' || st?.paid || hasEntry) cascadePreviousStagesClear(r, d);
         });
         if (r.lotNo) r.lotNo = normalizeLotNo(r.lotNo);
         const suf = (r.lotNo || '').match(/^\d+([A-Za-z]+)$/);
@@ -1424,6 +1426,18 @@
         }
       }
 
+      function getActivePendingDept(row) {
+        if (!row) return null;
+        for (let i = 0; i < STAGE_FLOW_ORDER.length; i++) {
+          const d = STAGE_FLOW_ORDER[i];
+          const st = row[d];
+          if (!st || (st.status !== 'Clear' && !st.paid)) {
+            return d;
+          }
+        }
+        return null;
+      }
+
       function applyJamaAutoClear(row) {
         if (!row) return;
         const jama = getPackingTotalPeice(row);
@@ -1562,8 +1576,14 @@
               subHtml = `<div class="sub-text text-[11px] ${data?.paid ? 'text-emerald-100' : (isClear ? 'text-zinc-800' : 'text-zinc-400')} mt-0.5">${escapeHtml(data.peice + ' pcs')}</div>`;
             }
 
+            const activePending = isStage ? getActivePendingDept(row) : null;
+            const showPendingPill = isStage && !isClear && !data?.paid && activePending === cellType;
             const statusBtnHtml = isStage
-              ? `<div class="mt-1"><button type="button" ${rc.isAdmin ? `data-toggle-stage-status="${row.id}" data-stage-dept="${cellType}"` : 'disabled'} class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${isClear ? 'bg-amber-400 border-amber-600 text-zinc-950' : 'bg-zinc-800 border-zinc-600 text-zinc-300'}">${isClear ? 'Clear' : 'Pending'}</button></div>`
+              ? (isClear
+                  ? `<div class="mt-1"><button type="button" ${rc.isAdmin ? `data-toggle-stage-status="${row.id}" data-stage-dept="${cellType}"` : 'disabled'} class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition bg-amber-400 border-amber-600 text-zinc-950">Clear</button></div>`
+                  : (showPendingPill
+                      ? `<div class="mt-1"><button type="button" ${rc.isAdmin ? `data-toggle-stage-status="${row.id}" data-stage-dept="${cellType}"` : 'disabled'} class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition bg-zinc-800 border-zinc-600 text-zinc-300">Pending</button></div>`
+                      : ''))
               : '';
 
             return `<td data-row-id="${row.id}" data-cell="${cellType}" class="${hideCls} cell-trigger cursor-pointer px-2 py-2 border-r border-zinc-800 text-center align-middle transition ${paidClass}">
@@ -2452,7 +2472,8 @@
             saveBtn.addEventListener('click', () => {
               syncInputsToData();
               if (dept === 'packing') applyJamaAutoClear(row);
-              if (data.status === 'Clear' || data.paid) cascadePreviousStagesClear(row, dept);
+              const hasStageEntry = String(data.name || '').trim() !== '' || _toSafeEntries(data.goneEntries).length > 0;
+              if (hasStageEntry || data.status === 'Clear' || data.paid) cascadePreviousStagesClear(row, dept);
               row.updatedBy = state.activeUser;
               row.updatedAt = Date.now();
               saveLocalState();
@@ -4047,7 +4068,7 @@
         let grandPending = 0;
         const deptBlocksHtml = depts.map(d => {
           const pendingRows = state.rows.filter(r => {
-            if ((r[d.key]?.status || 'Pending') !== 'Pending') return false;
+            if (getActivePendingDept(r) !== d.key) return false;
             if (!q) return true;
             return (r.lotNo || '').toLowerCase().includes(q) ||
                    (r[d.key]?.name || '').toLowerCase().includes(q) ||
@@ -5804,7 +5825,7 @@
           const q = (query || '').trim().toLowerCase();
           return depts.map(d => {
             const pendingRows = state.rows.filter(r => {
-              if ((r[d.key]?.status || 'Pending') !== 'Pending') return false;
+              if (getActivePendingDept(r) !== d.key) return false;
               if (!q) return true;
               const lotMatch = (r.lotNo || '').toLowerCase().includes(q);
               const nameMatch = (r[d.key]?.name || '').toLowerCase().includes(q);
@@ -6066,7 +6087,7 @@
         let grandPending = 0;
         depts.forEach(d => {
           const pendingRows = state.rows.filter(r => {
-            if ((r[d.key]?.status || 'Pending') !== 'Pending') return false;
+            if (getActivePendingDept(r) !== d.key) return false;
             if (!q) return true;
             return (r.lotNo || '').toLowerCase().includes(q) ||
                    (r[d.key]?.name || '').toLowerCase().includes(q) ||
