@@ -943,6 +943,9 @@
             : [{ date: '', peice: '', ripit: '' }];
         }
         if (r.packing.goneEntries.length === 0) r.packing.goneEntries.push({ date: '', peice: '', ripit: '' });
+        STAGE_FLOW_ORDER.forEach(d => {
+          if (r[d]?.status === 'Clear' || r[d]?.paid) cascadePreviousStagesClear(r, d);
+        });
         if (r.lotNo) r.lotNo = normalizeLotNo(r.lotNo);
         const suf = (r.lotNo || '').match(/^\d+([A-Za-z]+)$/);
         if (suf) {
@@ -1407,6 +1410,18 @@
 
       function getPackingTotalPeice(row) {
         return getStageTotals(row, 'packing').gone;
+      }
+
+      const STAGE_FLOW_ORDER = ['fabrication', 'tanki', 'washing', 'packing'];
+
+      function cascadePreviousStagesClear(row, dept) {
+        if (!row) return;
+        const idx = STAGE_FLOW_ORDER.indexOf(dept);
+        if (idx <= 0) return;
+        for (let i = 0; i < idx; i++) {
+          const prevDept = STAGE_FLOW_ORDER[i];
+          if (row[prevDept]) row[prevDept].status = 'Clear';
+        }
       }
 
       function applyJamaAutoClear(row) {
@@ -2437,6 +2452,7 @@
             saveBtn.addEventListener('click', () => {
               syncInputsToData();
               if (dept === 'packing') applyJamaAutoClear(row);
+              if (data.status === 'Clear' || data.paid) cascadePreviousStagesClear(row, dept);
               row.updatedBy = state.activeUser;
               row.updatedAt = Date.now();
               saveLocalState();
@@ -2470,6 +2486,7 @@
             syncInputsToData();
             if (dept === 'packing') applyJamaAutoClear(row);
             data.paid = true;
+            cascadePreviousStagesClear(row, dept);
             row.updatedBy = state.activeUser;
             row.updatedAt = Date.now();
             saveLocalState();
@@ -2571,6 +2588,7 @@
           if (row.packing.paid) return;
           readLines(form);
           row.packing.paid = true;
+          cascadePreviousStagesClear(row, 'packing');
           row.updatedBy = state.activeUser;
           row.updatedAt = Date.now();
           saveLocalState();
@@ -3322,6 +3340,7 @@
               targetRow[type].name = name;
               if (isStageDept) {
                 targetRow[type].status = 'Clear';
+                cascadePreviousStagesClear(targetRow, type);
                 if (dr.come) {
                   if (type === 'fabrication') targetRow.peice = dr.come;
                   else if (type === 'tanki') targetRow.fabrication.goneEntries[0].peice = dr.come;
@@ -3402,7 +3421,10 @@
             } else if (field === 'gone') {
               normalizeRowStages(row);
               row[type].goneEntries[0].peice = e.target.value;
-              if (isStageDept && row[type]) row[type].status = 'Clear';
+              if (isStageDept && row[type]) {
+                row[type].status = 'Clear';
+                cascadePreviousStagesClear(row, type);
+              }
               if (type === 'packing') applyJamaAutoClear(row);
             } else if (field === 'size') {
               row.size = e.target.value;
@@ -3442,7 +3464,10 @@
             const row = getRow(lotId);
             if (row && field === 'rate' && DEPT_CONFIG[type]?.hasTableRate) {
               row[type].rate = e.target.value;
-              if (isStageDept && row[type]) row[type].status = 'Clear';
+              if (isStageDept && row[type]) {
+                row[type].status = 'Clear';
+                cascadePreviousStagesClear(row, type);
+              }
               row.updatedBy = state.activeUser;
               row.updatedAt = Date.now();
               renderTable();
@@ -3613,6 +3638,7 @@
           } else {
             r[type].paid = true;
             r[type].paidLight = true;
+            cascadePreviousStagesClear(r, type);
           }
           r.updatedBy = state.activeUser;
           r.updatedAt = Date.now();
@@ -3664,7 +3690,9 @@
                       <div class="text-xs text-slate-500">${escapeHtml(h.deptLabel)} • ${escapeHtml(formatDateDMY(h.savedDate))} • ${h.rows.length} Lots • By ${escapeHtml(h.savedBy)}</div>
                     </div>
                     <div class="text-right">
-                      <div class="text-xs font-bold text-slate-900">Bal: ₹${Number(h.finalBalance || 0).toFixed(0)}</div>
+                      ${h.addedToNext
+                        ? '<div class="text-xs font-extrabold text-emerald-400">✓ Clear</div>'
+                        : `<div class="text-xs font-bold text-slate-900">Bal: ₹${Number(h.finalBalance || 0).toFixed(0)}</div>`}
                       <div class="text-[11px] text-emerald-700 font-semibold">${h.totalPeice} pcs</div>
                     </div>
                   </button>
@@ -3763,9 +3791,15 @@
               <div class="text-[11px] text-emerald-300 font-semibold">Total Payment</div>
               <div id="savedHisabTotalPay" class="text-lg font-extrabold text-emerald-400">₹${Number(h.totalPayment || 0).toFixed(0)}</div>
             </div>
-            <div class="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-amber-500 text-zinc-950">
-              <div class="text-[11px] text-zinc-900 font-bold">Final Balance</div>
-              <div id="savedHisabFinalBal" class="text-lg font-extrabold text-zinc-950">₹${Number(h.finalBalance || 0).toFixed(0)}</div>
+            <div class="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-[11px] text-zinc-900 font-bold">Final Balance${h.addedToNext ? ' (Clear)' : ''}</div>
+                <div id="savedHisabFinalBal" class="text-lg font-extrabold text-zinc-950">₹${Number(h.finalBalance || 0).toFixed(0)}</div>
+              </div>
+              ${(rc.isAdmin && appMode !== 'view') ? `
+              <button id="savedAddedToNextBtn" type="button" class="no-print px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition shrink-0 ${h.addedToNext ? 'bg-emerald-600 border-emerald-700 text-white shadow' : 'bg-zinc-950 hover:bg-zinc-900 border-zinc-800 text-amber-300'}">
+                ${h.addedToNext ? '✓ Added to Next: ON' : 'Added to Next'}
+              </button>` : (h.addedToNext ? '<span class="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-bold shrink-0">✓ Added to Next</span>' : '')}
             </div>
           </div>
 
@@ -3867,6 +3901,39 @@
             ${unlocked ? '<div class="mt-2 flex justify-end no-print"><button id="addSavedPayRowBtn" type="button" class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-extrabold text-xs">+ Add Payment Row</button></div>' : ''}
           </div>
         `;
+
+        const addedToNextBtn = document.getElementById('savedAddedToNextBtn');
+        if (addedToNextBtn) {
+          addedToNextBtn.addEventListener('click', () => {
+            if (!state.hisabMeta || typeof state.hisabMeta !== 'object') state.hisabMeta = {};
+            if (!state.hisabMeta[h.dept] || typeof state.hisabMeta[h.dept] !== 'object') state.hisabMeta[h.dept] = {};
+            if (!state.hisabMeta[h.dept][h.name] || typeof state.hisabMeta[h.dept][h.name] !== 'object') {
+              state.hisabMeta[h.dept][h.name] = { lastBalance: '', entries: {}, paymentRows: [], draftRows: [] };
+            }
+            const meta = state.hisabMeta[h.dept][h.name];
+            const currLast = parseFloat(meta.lastBalance) || 0;
+            if (!h.addedToNext) {
+              const balAmt = Number(h.finalBalance || 0);
+              meta.lastBalance = String(currLast + balAmt);
+              h.addedToNext = true;
+              h.addedToNextAmount = balAmt;
+              saveLocalState();
+              if (typeof renderLiveWidget === 'function') renderLiveWidget();
+              openSavedHisabDetail(id, isUnlocked);
+              showToast('₹' + balAmt.toFixed(0) + ' running Hisab ke Last Balance me add ho gaya!');
+            } else {
+              const prevAdded = parseFloat(h.addedToNextAmount ?? h.finalBalance) || 0;
+              const nextLast = currLast - prevAdded;
+              meta.lastBalance = nextLast === 0 ? '' : String(nextLast);
+              h.addedToNext = false;
+              delete h.addedToNextAmount;
+              saveLocalState();
+              if (typeof renderLiveWidget === 'function') renderLiveWidget();
+              openSavedHisabDetail(id, isUnlocked);
+              showToast('Added to Next OFF — Last Balance se ₹' + prevAdded.toFixed(0) + ' wapas hata diya gaya');
+            }
+          });
+        }
 
         const unlockBtn = document.getElementById('savedUnlockPinBtn');
         if (unlockBtn) {
@@ -6586,6 +6653,7 @@
               const row = getRow(n.rowId);
               if (row && row[n.dept]) {
                 row[n.dept].status = 'Clear';
+                cascadePreviousStagesClear(row, n.dept);
                 if (n.type === 'fab_submit' && !rc.isAdmin && rc.category === 'Tanki' && row.tanki) {
                   row.tanki.name = rc.userName;
                 }
@@ -7231,6 +7299,7 @@
           const row = getRow(rId);
           if (row && row[dept]) {
             row[dept].status = row[dept].status === 'Clear' ? 'Pending' : 'Clear';
+            if (row[dept].status === 'Clear') cascadePreviousStagesClear(row, dept);
             row.updatedBy = state.activeUser;
             row.updatedAt = Date.now();
             saveLocalState();
