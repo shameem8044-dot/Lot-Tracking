@@ -601,6 +601,16 @@
         return `<datalist id="${id}">${list.map(n => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>`;
       }
 
+      function buildFieldDatalistHtml(id, getter) {
+        const set = new Set();
+        state.rows.forEach(r => {
+          const val = String(getter(r) || '').trim();
+          if (val) set.add(val);
+        });
+        const list = Array.from(set).sort((a, b) => a.localeCompare(b));
+        return `<datalist id="${id}">${list.map(n => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>`;
+      }
+
       function getRoleConfig() {
         if (!activeSession) {
           return {
@@ -2720,28 +2730,28 @@
               </td>
               ${isFabHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-hisab-lot-field="size" data-lot-id="${r.id}" value="${escapeHtml(r.size || '')}" placeholder="Size" class="w-20 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_size" data-hisab-lot-field="size" data-lot-id="${r.id}" value="${escapeHtml(r.size || '')}" placeholder="Size" class="w-20 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-hisab-lot-field="fabric" data-lot-id="${r.id}" value="${escapeHtml(r.fabric || '')}" placeholder="Fabric" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_fabric" data-hisab-lot-field="fabric" data-lot-id="${r.id}" value="${escapeHtml(r.fabric || '')}" placeholder="Fabric" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>` : ''}
               ${isTankiHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" list="dl_hisab_fabrication" data-hisab-lot-field="fabricationName" data-lot-id="${r.id}" value="${escapeHtml(r.fabrication?.name || '')}" placeholder="Fabrication" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_fabrication" data-hisab-lot-field="fabricationName" data-lot-id="${r.id}" value="${escapeHtml(r.fabrication?.name || '')}" placeholder="Fabrication" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" list="dl_hisab_washing" data-hisab-lot-field="washingName" data-lot-id="${r.id}" value="${escapeHtml(r.washing?.name || '')}" placeholder="Washing" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_washing" data-hisab-lot-field="washingName" data-lot-id="${r.id}" value="${escapeHtml(r.washing?.name || '')}" placeholder="Washing" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>` : ''}
               ${isWashingHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-hisab-lot-field="washingType" data-lot-id="${r.id}" value="${escapeHtml(r.washing?.washingType || '')}" placeholder="Washing Type" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_washing_type" data-hisab-lot-field="washingType" data-lot-id="${r.id}" value="${escapeHtml(r.washing?.washingType || '')}" placeholder="Washing Type" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-hisab-lot-field="packingName" data-lot-id="${r.id}" value="${escapeHtml(getPackingPrimaryName(r))}" placeholder="Packing" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_packing" data-hisab-lot-field="packingName" data-lot-id="${r.id}" value="${escapeHtml(getPackingPrimaryName(r))}" placeholder="Packing" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>` : ''}
               ${isPackingHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-hisab-lot-field="washingName" data-lot-id="${r.id}" value="${escapeHtml(r.washing?.name || '')}" placeholder="Washing" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_washing" data-hisab-lot-field="washingName" data-lot-id="${r.id}" value="${escapeHtml(r.washing?.name || '')}" placeholder="Washing" class="w-24 border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               <td class="px-2 py-2 border-r border-slate-200 whitespace-nowrap text-center">
                 ${r.packing?.ripitEnabled
@@ -2785,25 +2795,25 @@
                 <input type="number" inputmode="numeric" data-draft-field="gone" data-draft-idx="${dIdx}" value="${escapeHtml(dr.gone || '')}" placeholder="0" class="w-16 text-right font-semibold border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               ${isFabHisab ? `
-              <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="text" data-draft-field="size" data-draft-idx="${dIdx}" value="${escapeHtml(dr.size || '')}" placeholder="Size" class="w-20 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" /></td>
-              <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="text" data-draft-field="fabric" data-draft-idx="${dIdx}" value="${escapeHtml(dr.fabric || '')}" placeholder="Fabric" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" /></td>` : ''}
+              <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="text" autocomplete="off" list="dl_hisab_size" data-draft-field="size" data-draft-idx="${dIdx}" value="${escapeHtml(dr.size || '')}" placeholder="Size" class="w-20 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" /></td>
+              <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="text" autocomplete="off" list="dl_hisab_fabric" data-draft-field="fabric" data-draft-idx="${dIdx}" value="${escapeHtml(dr.fabric || '')}" placeholder="Fabric" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" /></td>` : ''}
               ${isTankiHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" list="dl_hisab_fabrication" data-draft-field="fabricationName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.fabricationName || '')}" placeholder="Fabrication" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_fabrication" data-draft-field="fabricationName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.fabricationName || '')}" placeholder="Fabrication" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" list="dl_hisab_washing" data-draft-field="washingName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.washingName || '')}" placeholder="Washing" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_washing" data-draft-field="washingName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.washingName || '')}" placeholder="Washing" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>` : ''}
               ${isWashingHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-draft-field="washingType" data-draft-idx="${dIdx}" value="${escapeHtml(dr.washingType || '')}" placeholder="Washing Type" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
+                <input type="text" autocomplete="off" list="dl_hisab_washing_type" data-draft-field="washingType" data-draft-idx="${dIdx}" value="${escapeHtml(dr.washingType || '')}" placeholder="Washing Type" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" />
               </td>
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-draft-field="packingName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.packingName || '')}" placeholder="Packing" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" />
+                <input type="text" autocomplete="off" list="dl_hisab_packing" data-draft-field="packingName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.packingName || '')}" placeholder="Packing" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" />
               </td>` : ''}
               ${isPackingHisab ? `
               <td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap">
-                <input type="text" data-draft-field="washingName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.washingName || '')}" placeholder="Washing" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" />
+                <input type="text" autocomplete="off" list="dl_hisab_washing" data-draft-field="washingName" data-draft-idx="${dIdx}" value="${escapeHtml(dr.washingName || '')}" placeholder="Washing" class="w-24 border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" />
               </td>
               <td class="px-2 py-2 border-r border-slate-200 text-center text-zinc-400 font-extrabold text-xs">X</td>` : ''}
             ` : `
@@ -2924,7 +2934,10 @@
             </div>
           </div>
 
+          ${isFabHisab ? buildFieldDatalistHtml('dl_hisab_size', r => r.size) + buildFieldDatalistHtml('dl_hisab_fabric', r => r.fabric) : ''}
           ${isTankiHisab ? buildDatalistHtml('dl_hisab_fabrication', 'fabrication') + buildDatalistHtml('dl_hisab_washing', 'washing') : ''}
+          ${isWashingHisab ? buildFieldDatalistHtml('dl_hisab_washing_type', r => r.washing?.washingType) + buildDatalistHtml('dl_hisab_packing', 'packing') : ''}
+          ${isPackingHisab ? buildDatalistHtml('dl_hisab_washing', 'washing') : ''}
 
           <!-- Table 1: Independent Lot / Kaam Table (Sorted by Lot Serial Number) -->
           <div class="mb-5">
