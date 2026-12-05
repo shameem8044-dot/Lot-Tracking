@@ -3598,6 +3598,53 @@
           return;
         }
 
+        openModal(`
+          <div class="p-4 sm:p-5 space-y-3">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <h3 class="text-base font-extrabold text-amber-400">🔒 Save Hisab (PIN Required)</h3>
+                <p class="text-xs text-zinc-400">${escapeHtml(DEPT_CONFIG[type]?.label || type)}: <strong class="text-white">${escapeHtml(name)}</strong> • ${included.length} Lots</p>
+              </div>
+              <button type="button" data-close-modal class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold">✕</button>
+            </div>
+            <div class="space-y-2">
+              <label class="block text-xs font-bold text-zinc-300">Hisab Save karne ke liye PIN daalein:</label>
+              <input id="saveHisabPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Enter PIN" class="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-sm font-bold text-white focus:outline-none focus:border-amber-400" />
+              <div id="saveHisabPinErr" class="hidden text-xs text-rose-400 font-bold">Galat PIN! Sahi PIN daalein.</div>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <button type="button" data-close-modal class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold">Cancel</button>
+              <button id="confirmSaveHisabPinBtn" type="button" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-extrabold shadow">✓ Verify &amp; Save Hisab</button>
+            </div>
+          </div>
+        `);
+
+        const pinInp = document.getElementById('saveHisabPinInput');
+        const pinErr = document.getElementById('saveHisabPinErr');
+        const confirmBtn = document.getElementById('confirmSaveHisabPinBtn');
+        if (pinInp) setTimeout(() => pinInp.focus(), 50);
+        const tryConfirmPin = () => {
+          const val = (pinInp?.value || '').trim();
+          if (val !== (state.editPin || DEFAULT_EDIT_PIN)) {
+            if (pinErr) pinErr.classList.remove('hidden');
+            if (pinInp) { pinInp.focus(); pinInp.select(); }
+            return;
+          }
+          closeModal();
+          performSaveCurrentHisab();
+        };
+        if (confirmBtn) confirmBtn.addEventListener('click', tryConfirmPin);
+        if (pinInp) {
+          pinInp.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              tryConfirmPin();
+            }
+          });
+        }
+        return;
+
+        function performSaveCurrentHisab() {
         let totalPiece = 0;
         let totalGone = 0;
         let totalAmount = 0;
@@ -3696,7 +3743,9 @@
         renderTable();
         document.getElementById('hisabOverlay').classList.add('hidden');
         document.getElementById('hisabOverlay').classList.remove('flex');
+        if (typeof renderHisabHub === 'function') renderHisabHub();
         showToast(hisabTitle + ' saved! Lots marked Paid (Light Green).');
+        }
       }
 
       let hisabHubTab = 'current';
@@ -5372,17 +5421,40 @@
         return { lotCount, totalAmount, lastBal, totalPayment, pcsBalAmt, balance };
       }
 
+      function normalizePartyQrRecord(rec) {
+        if (!rec || typeof rec !== 'object') rec = { qrs: [], activeQrId: '', phone: '' };
+        if (!Array.isArray(rec.qrs)) {
+          rec.qrs = rec.qrImage ? [{ id: 'qr_1', label: 'QR 1', image: rec.qrImage }] : [];
+        }
+        rec.qrs = rec.qrs.filter(q => q && q.image);
+        if (rec.qrs.length && !rec.qrs.some(q => q.id === rec.activeQrId)) {
+          rec.activeQrId = rec.qrs[0].id;
+        }
+        if (!rec.qrs.length) rec.activeQrId = '';
+        if (rec.phone === undefined) rec.phone = '';
+        return rec;
+      }
+
+      function getActivePartyQr(partyName) {
+        const key = String(partyName || '').trim().toLowerCase();
+        const raw = state.partyQrData?.[key];
+        if (!raw) return null;
+        const rec = normalizePartyQrRecord(raw);
+        return rec.qrs.find(q => q.id === rec.activeQrId) || null;
+      }
+
       function openPartyQrModal(partyName, dept) {
         const key = String(partyName || '').trim().toLowerCase();
         if (!key) return;
         if (!state.partyQrData || typeof state.partyQrData !== 'object') state.partyQrData = {};
-        if (!state.partyQrData[key]) state.partyQrData[key] = { qrImage: '', phone: '' };
+        state.partyQrData[key] = normalizePartyQrRecord(state.partyQrData[key]);
         const rec = state.partyQrData[key];
+        const activeQr = rec.qrs.find(q => q.id === rec.activeQrId) || null;
         const rc = getRoleConfig();
         const deptLabel = DEPT_CONFIG[dept]?.label || dept || '';
 
         openModal(`
-          <div class="p-4 sm:p-5 space-y-3.5">
+          <div class="p-4 sm:p-5 space-y-3.5 max-h-[88vh] overflow-y-auto">
             <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
                 <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400">${escapeHtml(deptLabel)} • Payment QR Code</div>
@@ -5391,25 +5463,59 @@
               <button type="button" data-close-modal class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold">✕</button>
             </div>
 
-            <div class="rounded-2xl bg-[#0b0d11] border border-zinc-800 p-3 flex flex-col items-center justify-center min-h-[240px]">
-              ${rec.qrImage ? `
-                <img src="${rec.qrImage}" alt="QR Code" class="max-h-72 w-auto rounded-xl bg-white p-2 shadow-lg object-contain" />
+            <div class="rounded-2xl bg-[#0b0d11] border border-zinc-800 p-3 flex flex-col items-center justify-center min-h-[220px]">
+              ${activeQr ? `
+                <div class="text-[11px] font-extrabold text-emerald-400 mb-2">✓ Active: ${escapeHtml(activeQr.label || 'QR')}</div>
+                <img src="${activeQr.image}" alt="Active QR Code" class="max-h-64 w-auto rounded-xl bg-white p-2 shadow-lg object-contain" />
               ` : `
-                <div class="text-center space-y-1.5 py-8">
+                <div class="text-center space-y-1.5 py-6">
                   <div class="text-3xl">📷</div>
-                  <div class="text-xs sm:text-sm font-bold text-zinc-300">Abhi is party ka QR Code upload nahi hai</div>
-                  <div class="text-[11px] text-zinc-500">Neeche "Upload QR Photo" button se QR code add karein</div>
+                  <div class="text-xs sm:text-sm font-bold text-zinc-300">Abhi is party ka koi Active QR Code nahi hai</div>
+                  <div class="text-[11px] text-zinc-500">Neeche "+ Add QR Photo" button se QR code add karein</div>
                 </div>
               `}
             </div>
 
             ${rc.isAdmin ? `
-              <div class="flex flex-wrap items-center gap-2">
-                <label class="flex-1 text-center cursor-pointer px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs shadow transition">
-                  ${rec.qrImage ? '🔄 Change QR Photo' : '📷 Upload QR Photo'}
+              <div class="flex items-center gap-2">
+                <input id="partyNewQrLabelInput" type="text" placeholder="QR Label (jaise GPay, PhonePe...)" class="flex-1 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400" />
+                <label class="cursor-pointer px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs shadow shrink-0 transition">
+                  + Add QR Photo
                   <input id="partyQrFileInput" type="file" accept="image/*" class="hidden" />
                 </label>
-                ${rec.qrImage ? '<button id="partyQrDeleteBtn" type="button" class="px-3 py-2 rounded-xl bg-rose-900/70 hover:bg-rose-800 text-rose-200 font-bold text-xs">🗑️ Remove</button>' : ''}
+              </div>
+            ` : ''}
+
+            ${rec.qrs.length ? `
+              <div class="p-3 rounded-xl bg-[#0b0d11] border border-zinc-800 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Saved QR Codes (${rec.qrs.length})</span>
+                  <span class="text-[10px] text-zinc-500">Ek time par sirf 1 Active rahega</span>
+                </div>
+                <div class="space-y-1.5">
+                  ${rec.qrs.map((q, idx) => {
+                    const isAct = q.id === rec.activeQrId;
+                    return `
+                      <div class="flex items-center justify-between gap-2 p-2 rounded-xl border transition ${isAct ? 'bg-emerald-950/30 border-emerald-500/60' : 'bg-zinc-900/60 border-zinc-800 opacity-65'}">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <img src="${q.image}" alt="QR" class="w-10 h-10 rounded-lg bg-white p-0.5 object-contain shrink-0" />
+                          <div class="min-w-0">
+                            <div class="text-xs font-extrabold text-white truncate">${escapeHtml(q.label || ('QR ' + (idx + 1)))}</div>
+                            <div class="text-[10px] font-bold ${isAct ? 'text-emerald-400' : 'text-zinc-500'}">${isAct ? '● Active' : '○ Disabled'}</div>
+                          </div>
+                        </div>
+                        ${rc.isAdmin ? `
+                          <div class="flex items-center gap-1.5 shrink-0">
+                            ${isAct
+                              ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold">Active</span>'
+                              : `<button type="button" data-activate-qr="${escapeHtml(q.id)}" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[10px] font-extrabold transition">Activate</button>`}
+                            <button type="button" data-delete-qr="${escapeHtml(q.id)}" class="px-2 py-1 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-rose-200 text-[10px] font-bold">✕</button>
+                          </div>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
               </div>
             ` : ''}
 
@@ -5431,6 +5537,7 @@
           fileInp.addEventListener('change', (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
+            const customLabel = (document.getElementById('partyNewQrLabelInput')?.value || '').trim();
             const reader = new FileReader();
             reader.onload = (ev) => {
               const img = new Image();
@@ -5449,11 +5556,15 @@
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(0, 0, w, h);
                 ctx.drawImage(img, 0, 0, w, h);
-                rec.qrImage = canvas.toDataURL('image/jpeg', 0.85);
+                const newId = 'qr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+                const label = customLabel || ('QR ' + (rec.qrs.length + 1));
+                rec.qrs.push({ id: newId, label, image: canvas.toDataURL('image/jpeg', 0.85) });
+                rec.activeQrId = newId;
+                delete rec.qrImage;
                 saveLocalState();
                 renderLiveWidget();
                 openPartyQrModal(partyName, dept);
-                showToast('QR Code save ho gaya!');
+                showToast(label + ' add aur Activate ho gaya!');
               };
               img.src = ev.target.result;
             };
@@ -5461,16 +5572,31 @@
           });
         }
 
-        const delBtn = document.getElementById('partyQrDeleteBtn');
-        if (delBtn) {
-          delBtn.addEventListener('click', () => {
-            rec.qrImage = '';
+        document.querySelectorAll('[data-activate-qr]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const qid = btn.getAttribute('data-activate-qr');
+            rec.activeQrId = qid;
             saveLocalState();
             renderLiveWidget();
             openPartyQrModal(partyName, dept);
-            showToast('QR Code hata diya gaya');
+            showToast('Selected QR Active ho gaya (baaki Disabled)');
           });
-        }
+        });
+
+        document.querySelectorAll('[data-delete-qr]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const qid = btn.getAttribute('data-delete-qr');
+            rec.qrs = rec.qrs.filter(q => q.id !== qid);
+            if (rec.activeQrId === qid) {
+              rec.activeQrId = rec.qrs.length ? rec.qrs[0].id : '';
+            }
+            delete rec.qrImage;
+            saveLocalState();
+            renderLiveWidget();
+            openPartyQrModal(partyName, dept);
+            showToast('QR Code delete ho gaya');
+          });
+        });
 
         const savePhoneBtn = document.getElementById('partyWaSaveBtn');
         if (savePhoneBtn) {
@@ -5616,7 +5742,7 @@
                         <button type="button" data-widget-pin="${escapeHtml(c.pinKey)}" title="${c.isPinned ? 'Unpin' : 'Pin to Front'}" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${c.isPinned ? 'bg-amber-500 text-zinc-950 border-amber-400' : 'bg-zinc-900 text-zinc-400 border-zinc-700 hover:text-amber-300'}">
                           ${c.isPinned ? '📌 Pinned' : '📌'}
                         </button>
-                        <button type="button" data-widget-qr="${escapeHtml(c.partyName)}" data-widget-qr-dept="${c.dept}" title="Party QR Code & WhatsApp" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${(state.partyQrData?.[c.partyName.trim().toLowerCase()]?.qrImage) ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500/50 hover:bg-emerald-600/50' : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:border-amber-400'}">
+                        <button type="button" data-widget-qr="${escapeHtml(c.partyName)}" data-widget-qr-dept="${c.dept}" title="Party QR Code & WhatsApp" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${getActivePartyQr(c.partyName) ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500/50 hover:bg-emerald-600/50' : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:border-amber-400'}">
                           📷 QR
                         </button>
                       </div>
