@@ -312,7 +312,7 @@
       </div>
       <div id="topRow3" class="flex items-center gap-1.5 shrink-0 flex-nowrap">
         <button id="liveWidgetBtn" type="button" class="px-2.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow shrink-0 whitespace-nowrap transition">
-          📊 Widget
+          📊 Live Balance
         </button>
         <button id="alterWidgetBtn" type="button" class="px-2.5 py-0.5 rounded-md bg-orange-600 hover:bg-orange-500 text-white font-extrabold text-xs shadow shrink-0 whitespace-nowrap transition">
           📦 Alter Widget
@@ -543,6 +543,8 @@
         daybook: {},
         daybookClearedBatches: [],
         settledDaybookKeys: [],
+        pinnedLiveBalances: [],
+        partyQrData: {},
         hisabMeta: {
           master: {},
           embroidery: {},
@@ -1099,6 +1101,8 @@
               state.daybook = (parsed.daybook && typeof parsed.daybook === 'object') ? parsed.daybook : {};
               state.daybookClearedBatches = Array.isArray(parsed.daybookClearedBatches) ? parsed.daybookClearedBatches : [];
               state.settledDaybookKeys = Array.isArray(parsed.settledDaybookKeys) ? parsed.settledDaybookKeys : [];
+              state.pinnedLiveBalances = Array.isArray(parsed.pinnedLiveBalances) ? parsed.pinnedLiveBalances : [];
+              state.partyQrData = (parsed.partyQrData && typeof parsed.partyQrData === 'object') ? parsed.partyQrData : {};
               state.hisabMeta = Object.assign({ master: {}, embroidery: {}, fabrication: {}, washing: {}, tanki: {}, packing: {}, laser: {}, print: {} }, parsed.hisabMeta || {});
               if (parsed.updatedAt) lastLocalMutationAt = Number(parsed.updatedAt) || 0;
               return;
@@ -1129,6 +1133,8 @@
             daybook: state.daybook,
             daybookClearedBatches: state.daybookClearedBatches,
             settledDaybookKeys: state.settledDaybookKeys,
+            pinnedLiveBalances: state.pinnedLiveBalances,
+            partyQrData: state.partyQrData,
             hisabMeta: state.hisabMeta,
             updatedAt: Date.now()
           }));
@@ -1201,6 +1207,8 @@
                 daybook: state.daybook,
                 daybookClearedBatches: state.daybookClearedBatches,
                 settledDaybookKeys: state.settledDaybookKeys,
+                pinnedLiveBalances: state.pinnedLiveBalances,
+                partyQrData: state.partyQrData,
                 hisabMeta: state.hisabMeta,
                 updatedBy: state.activeUser,
                 updatedAt: pushTs
@@ -1330,6 +1338,12 @@
             }
             if (Array.isArray(data.settledDaybookKeys)) {
               state.settledDaybookKeys = Array.from(new Set([...(state.settledDaybookKeys || []), ...data.settledDaybookKeys]));
+            }
+            if (Array.isArray(data.pinnedLiveBalances)) {
+              state.pinnedLiveBalances = Array.from(new Set([...(state.pinnedLiveBalances || []), ...data.pinnedLiveBalances]));
+            }
+            if (data.partyQrData && typeof data.partyQrData === 'object') {
+              state.partyQrData = Object.assign({}, data.partyQrData, state.partyQrData || {});
             }
             if (data.hisabMeta && typeof data.hisabMeta === 'object') {
               Object.keys(data.hisabMeta).forEach(dept => {
@@ -5358,6 +5372,135 @@
         return { lotCount, totalAmount, lastBal, totalPayment, pcsBalAmt, balance };
       }
 
+      function openPartyQrModal(partyName, dept) {
+        const key = String(partyName || '').trim().toLowerCase();
+        if (!key) return;
+        if (!state.partyQrData || typeof state.partyQrData !== 'object') state.partyQrData = {};
+        if (!state.partyQrData[key]) state.partyQrData[key] = { qrImage: '', phone: '' };
+        const rec = state.partyQrData[key];
+        const rc = getRoleConfig();
+        const deptLabel = DEPT_CONFIG[dept]?.label || dept || '';
+
+        openModal(`
+          <div class="p-4 sm:p-5 space-y-3.5">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400">${escapeHtml(deptLabel)} • Payment QR Code</div>
+                <h3 class="text-base sm:text-lg font-extrabold text-white">${escapeHtml(partyName)}</h3>
+              </div>
+              <button type="button" data-close-modal class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold">✕</button>
+            </div>
+
+            <div class="rounded-2xl bg-[#0b0d11] border border-zinc-800 p-3 flex flex-col items-center justify-center min-h-[240px]">
+              ${rec.qrImage ? `
+                <img src="${rec.qrImage}" alt="QR Code" class="max-h-72 w-auto rounded-xl bg-white p-2 shadow-lg object-contain" />
+              ` : `
+                <div class="text-center space-y-1.5 py-8">
+                  <div class="text-3xl">📷</div>
+                  <div class="text-xs sm:text-sm font-bold text-zinc-300">Abhi is party ka QR Code upload nahi hai</div>
+                  <div class="text-[11px] text-zinc-500">Neeche "Upload QR Photo" button se QR code add karein</div>
+                </div>
+              `}
+            </div>
+
+            ${rc.isAdmin ? `
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="flex-1 text-center cursor-pointer px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs shadow transition">
+                  ${rec.qrImage ? '🔄 Change QR Photo' : '📷 Upload QR Photo'}
+                  <input id="partyQrFileInput" type="file" accept="image/*" class="hidden" />
+                </label>
+                ${rec.qrImage ? '<button id="partyQrDeleteBtn" type="button" class="px-3 py-2 rounded-xl bg-rose-900/70 hover:bg-rose-800 text-rose-200 font-bold text-xs">🗑️ Remove</button>' : ''}
+              </div>
+            ` : ''}
+
+            <div class="p-3 rounded-xl bg-[#0b0d11] border border-zinc-800 space-y-2">
+              <label class="block text-[11px] font-bold text-zinc-400">WhatsApp Number (Screenshot bhejne ke liye)</label>
+              <div class="flex items-center gap-2">
+                <input id="partyWaPhoneInput" type="tel" inputmode="tel" value="${escapeHtml(rec.phone || '')}" placeholder="10-digit WhatsApp No." ${rc.isAdmin ? '' : 'readonly'} class="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-bold text-white focus:outline-none focus:border-emerald-400" />
+                ${rc.isAdmin ? '<button id="partyWaSaveBtn" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-300 font-bold text-xs border border-zinc-700">Save No.</button>' : ''}
+              </div>
+              <button id="partyOpenWaChatBtn" type="button" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-2">
+                💬 Open WhatsApp Chat (Send Screenshot)
+              </button>
+            </div>
+          </div>
+        `);
+
+        const fileInp = document.getElementById('partyQrFileInput');
+        if (fileInp) {
+          fileInp.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              const img = new Image();
+              img.onload = () => {
+                const maxSide = 480;
+                let w = img.width;
+                let h = img.height;
+                if (w > maxSide || h > maxSide) {
+                  if (w > h) { h = Math.round(h * maxSide / w); w = maxSide; }
+                  else { w = Math.round(w * maxSide / h); h = maxSide; }
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                rec.qrImage = canvas.toDataURL('image/jpeg', 0.85);
+                saveLocalState();
+                renderLiveWidget();
+                openPartyQrModal(partyName, dept);
+                showToast('QR Code save ho gaya!');
+              };
+              img.src = ev.target.result;
+            };
+            reader.readAsDataURL(file);
+          });
+        }
+
+        const delBtn = document.getElementById('partyQrDeleteBtn');
+        if (delBtn) {
+          delBtn.addEventListener('click', () => {
+            rec.qrImage = '';
+            saveLocalState();
+            renderLiveWidget();
+            openPartyQrModal(partyName, dept);
+            showToast('QR Code hata diya gaya');
+          });
+        }
+
+        const savePhoneBtn = document.getElementById('partyWaSaveBtn');
+        if (savePhoneBtn) {
+          savePhoneBtn.addEventListener('click', () => {
+            rec.phone = (document.getElementById('partyWaPhoneInput')?.value || '').trim();
+            saveLocalState();
+            showToast('WhatsApp Number save ho gaya!');
+          });
+        }
+
+        const waBtn = document.getElementById('partyOpenWaChatBtn');
+        if (waBtn) {
+          waBtn.addEventListener('click', () => {
+            const rawInput = (document.getElementById('partyWaPhoneInput')?.value || rec.phone || '').trim();
+            if (rc.isAdmin && rawInput !== rec.phone) {
+              rec.phone = rawInput;
+              saveLocalState();
+            }
+            let digits = rawInput.replace(/\D/g, '');
+            if (!digits) {
+              showToast('Pehle party ka WhatsApp number daalein!');
+              document.getElementById('partyWaPhoneInput')?.focus();
+              return;
+            }
+            if (digits.length === 10) digits = '91' + digits;
+            window.open('https://wa.me/' + digits, '_blank');
+          });
+        }
+      }
+
       function renderLiveWidget() {
         const box = document.getElementById('liveBalanceWidget');
         const toggleBtn = document.getElementById('liveWidgetBtn');
@@ -5365,18 +5508,26 @@
         const rc = getRoleConfig();
         if (!rc.isLoggedIn || !widgetOpen) {
           box.classList.add('hidden');
-          if (toggleBtn) toggleBtn.className = 'px-2.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition';
+          if (toggleBtn) toggleBtn.className = 'px-2.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow shrink-0 whitespace-nowrap transition';
           return;
         }
         box.classList.remove('hidden');
-        if (toggleBtn) toggleBtn.className = 'px-2.5 py-0.5 rounded-md bg-amber-400 text-zinc-950 font-extrabold text-xs shadow ring-2 ring-amber-300 transition';
+        if (toggleBtn) toggleBtn.className = 'px-2.5 py-0.5 rounded-md bg-amber-400 text-zinc-950 font-extrabold text-xs shadow ring-2 ring-amber-300 shrink-0 whitespace-nowrap transition';
 
-        const depts = ['fabrication', 'washing', 'packing'];
+        const depts = ['fabrication', 'tanki', 'washing', 'packing', 'master', 'embroidery', 'laser', 'print'];
         const deptMeta = {
           fabrication: { label: 'Fabrication', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+          tanki: { label: 'Tanki', badge: 'bg-teal-500/20 text-teal-300 border-teal-500/40' },
           washing: { label: 'Washing', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
-          packing: { label: 'Packing', badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40' }
+          packing: { label: 'Packing', badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
+          master: { label: 'Master', badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+          embroidery: { label: 'Embroidery', badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+          laser: { label: 'Laser', badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+          print: { label: 'Print', badge: 'bg-zinc-500/20 text-zinc-300 border-zinc-500/40' }
         };
+
+        if (!Array.isArray(state.pinnedLiveBalances)) state.pinnedLiveBalances = [];
+        const pinnedSet = new Set(state.pinnedLiveBalances);
 
         let cards = [];
         depts.forEach(dept => {
@@ -5385,53 +5536,110 @@
           } else if (widgetFilter !== 'all' && widgetFilter !== dept) {
             return;
           }
-          const nameSet = new Set(getUnpaidDeptNames(dept).map(x => x.name));
-          Object.keys(state.hisabMeta?.[dept] || {}).forEach(n => {
-            const lb = parseFloat(state.hisabMeta[dept][n]?.lastBalance) || 0;
-            if (lb !== 0) nameSet.add(n);
+          const nameMap = new Map();
+          getUnpaidDeptNames(dept).forEach(x => {
+            if (x.name) nameMap.set(x.name.trim().toLowerCase(), x.name.trim());
           });
-          Array.from(nameSet).sort((a, b) => a.localeCompare(b)).forEach(partyName => {
+          Object.keys(state.hisabMeta?.[dept] || {}).forEach(n => {
+            const m = state.hisabMeta[dept][n];
+            const lb = parseFloat(m?.lastBalance) || 0;
+            const hasDraft = Array.isArray(m?.draftRows) && m.draftRows.length > 0;
+            if (lb !== 0 || hasDraft) {
+              const key = n.trim().toLowerCase();
+              if (!nameMap.has(key)) nameMap.set(key, n.trim());
+            }
+          });
+          (state.savedHisabs || []).forEach(h => {
+            if ((h.dept || '').toLowerCase() === dept && !h.addedToNext && Number(h.finalBalance || 0) !== 0) {
+              const nm = String(h.name || '').trim();
+              if (nm && !nameMap.has(nm.toLowerCase())) nameMap.set(nm.toLowerCase(), nm);
+            }
+          });
+
+          Array.from(nameMap.values()).forEach(partyName => {
             if (!rc.isAdmin && partyName.trim().toLowerCase() !== rc.userName.trim().toLowerCase()) return;
             const stats = getLiveDeptBalance(dept, partyName);
-            cards.push({ dept, partyName, ...stats });
+            const prevMatches = (state.savedHisabs || []).filter(h =>
+              (h.dept || '').toLowerCase() === dept &&
+              String(h.name || '').trim().toLowerCase() === partyName.trim().toLowerCase() &&
+              !h.addedToNext
+            );
+            const prevBal = prevMatches.reduce((s, h) => s + (Number(h.finalBalance) || 0), 0);
+            const netBal = stats.balance + prevBal;
+            const latestPrevId = prevMatches.length ? prevMatches[prevMatches.length - 1].id : '';
+            const pinKey = dept + '::' + partyName.trim().toLowerCase();
+            cards.push({
+              dept,
+              partyName,
+              ...stats,
+              prevBal,
+              prevCount: prevMatches.length,
+              latestPrevId,
+              netBal,
+              pinKey,
+              isPinned: pinnedSet.has(pinKey)
+            });
           });
         });
 
-        const grandBal = cards.reduce((s, c) => s + c.balance, 0);
+        cards.sort((a, b) => {
+          if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+          return a.partyName.localeCompare(b.partyName);
+        });
+
+        const grandBal = cards.reduce((s, c) => s + c.netBal, 0);
         const canPay = rc.isAdmin && appMode === 'edit';
 
         box.innerHTML = `
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <span class="text-xs font-extrabold text-amber-400 uppercase tracking-wider">📊 Live Balance Widget</span>
+              <span class="text-xs font-extrabold text-amber-400 uppercase tracking-wider">📊 Live Balance</span>
               <span class="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-extrabold">Total: ₹${grandBal.toFixed(0)}</span>
             </div>
-            <div class="flex items-center gap-1 flex-wrap">
-              ${rc.isAdmin ? ['all', 'fabrication', 'washing', 'packing'].map(f => `
-                <button type="button" data-widget-filter="${f}" class="px-2 py-0.5 rounded-md text-[11px] font-bold border transition ${widgetFilter === f ? 'bg-amber-500 text-zinc-950 border-amber-400' : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:bg-zinc-800'}">
+            <div class="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
+              ${rc.isAdmin ? ['all', ...depts].map(f => `
+                <button type="button" data-widget-filter="${f}" class="px-2 py-0.5 rounded-md text-[11px] font-bold border shrink-0 transition ${widgetFilter === f ? 'bg-amber-500 text-zinc-950 border-amber-400' : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:bg-zinc-800'}">
                   ${f === 'all' ? 'All' : deptMeta[f].label}
                 </button>
               `).join('') : ''}
-              <button id="closeWidgetBtn" type="button" class="ml-1 px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold">✕</button>
+              <button id="closeWidgetBtn" type="button" class="ml-1 px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold shrink-0">✕</button>
             </div>
           </div>
           ${cards.length ? `
             <div class="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
               ${cards.map((c, idx) => `
-                <div class="min-w-[235px] max-w-[260px] shrink-0 rounded-xl bg-[#0b0d11] border border-zinc-800 p-2.5 space-y-2">
+                <div class="min-w-[250px] max-w-[275px] shrink-0 rounded-xl bg-[#0b0d11] border ${c.isPinned ? 'border-amber-500/70 ring-1 ring-amber-500/30' : 'border-zinc-800'} p-2.5 space-y-1.5">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
-                      <span class="inline-block px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${deptMeta[c.dept].badge}">${deptMeta[c.dept].label}</span>
-                      <button type="button" data-widget-open-hisab="${c.dept}" data-widget-party="${escapeHtml(c.partyName)}" class="block mt-1 font-extrabold text-sm text-white hover:text-amber-400 truncate text-left" title="Full Hisab kholein">
+                      <div class="flex items-center gap-1">
+                        <span class="inline-block px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${deptMeta[c.dept].badge}">${deptMeta[c.dept].label}</span>
+                        <button type="button" data-widget-pin="${escapeHtml(c.pinKey)}" title="${c.isPinned ? 'Unpin' : 'Pin to Front'}" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${c.isPinned ? 'bg-amber-500 text-zinc-950 border-amber-400' : 'bg-zinc-900 text-zinc-400 border-zinc-700 hover:text-amber-300'}">
+                          ${c.isPinned ? '📌 Pinned' : '📌'}
+                        </button>
+                        <button type="button" data-widget-qr="${escapeHtml(c.partyName)}" data-widget-qr-dept="${c.dept}" title="Party QR Code & WhatsApp" class="px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${(state.partyQrData?.[c.partyName.trim().toLowerCase()]?.qrImage) ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500/50 hover:bg-emerald-600/50' : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:border-amber-400'}">
+                          📷 QR
+                        </button>
+                      </div>
+                      <button type="button" data-widget-open-hisab="${c.dept}" data-widget-party="${escapeHtml(c.partyName)}" class="block mt-1 font-extrabold text-sm text-white hover:text-amber-400 truncate text-left" title="Current Hisab kholein">
                         ${escapeHtml(c.partyName)} ↗
                       </button>
                     </div>
                     <div class="text-right shrink-0">
-                      <div class="text-[10px] text-zinc-400">Balance</div>
-                      <div class="text-base font-extrabold ${c.balance >= 0 ? 'text-amber-400' : 'text-emerald-400'}">₹${c.balance.toFixed(0)}</div>
+                      <div class="text-[10px] text-zinc-400">Net Bal</div>
+                      <div class="text-base font-extrabold ${c.netBal >= 0 ? 'text-amber-400' : 'text-emerald-400'}">₹${c.netBal.toFixed(0)}</div>
                     </div>
                   </div>
-                  <div class="flex items-center justify-between text-[10px] text-zinc-400 border-t border-zinc-800/80 pt-1.5">
+                  <div class="flex items-center justify-between text-[10px] border-t border-zinc-800/80 pt-1.5 gap-1">
+                    <button type="button" data-widget-open-hisab="${c.dept}" data-widget-party="${escapeHtml(c.partyName)}" class="text-left hover:underline text-sky-300 font-semibold">
+                      Cur: <strong>₹${c.balance.toFixed(0)}</strong>
+                    </button>
+                    ${c.prevCount > 0 ? `
+                      <button type="button" data-widget-open-prev="${escapeHtml(c.latestPrevId)}" class="text-right hover:underline text-purple-300 font-semibold">
+                        Prev (${c.prevCount}): <strong>₹${c.prevBal.toFixed(0)}</strong>
+                      </button>
+                    ` : '<span class="text-zinc-500">Prev: ₹0</span>'}
+                  </div>
+                  <div class="flex items-center justify-between text-[10px] text-zinc-400 border-t border-zinc-800/60 pt-1">
                     <span>Lots: <strong class="text-zinc-200">${c.lotCount}</strong></span>
                     <span>Kaam: <strong class="text-zinc-200">₹${(c.totalAmount + c.lastBal).toFixed(0)}</strong></span>
                     <span>Paid: <strong class="text-emerald-400">₹${c.totalPayment.toFixed(0)}</strong></span>
@@ -5464,9 +5672,37 @@
           });
         });
 
+        box.querySelectorAll('[data-widget-pin]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const pk = btn.getAttribute('data-widget-pin');
+            if (!Array.isArray(state.pinnedLiveBalances)) state.pinnedLiveBalances = [];
+            const idx = state.pinnedLiveBalances.indexOf(pk);
+            if (idx >= 0) {
+              state.pinnedLiveBalances.splice(idx, 1);
+            } else {
+              state.pinnedLiveBalances.push(pk);
+            }
+            saveLocalState();
+            renderLiveWidget();
+          });
+        });
+
+        box.querySelectorAll('[data-widget-qr]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            openPartyQrModal(btn.getAttribute('data-widget-qr'), btn.getAttribute('data-widget-qr-dept'));
+          });
+        });
+
         box.querySelectorAll('[data-widget-open-hisab]').forEach(btn => {
           btn.addEventListener('click', () => {
             openHisabOverlay(btn.getAttribute('data-widget-open-hisab'), btn.getAttribute('data-widget-party'));
+          });
+        });
+
+        box.querySelectorAll('[data-widget-open-prev]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const sid = btn.getAttribute('data-widget-open-prev');
+            if (sid) openSavedHisabDetail(sid);
           });
         });
 
@@ -5487,15 +5723,18 @@
               showToast('Valid payment amount daalein');
               return;
             }
-            if (!state.hisabMeta[dept]) state.hisabMeta[dept] = {};
-            if (!state.hisabMeta[dept][pName]) {
-              state.hisabMeta[dept][pName] = { lastBalance: '', entries: {}, paymentRows: [], draftRows: [] };
-            }
-            if (!Array.isArray(state.hisabMeta[dept][pName].paymentRows)) state.hisabMeta[dept][pName].paymentRows = [];
-            state.hisabMeta[dept][pName].paymentRows.push({ date: dt, payment: String(amt), fromWidget: true });
+            if (!state.daybook || typeof state.daybook !== 'object') state.daybook = {};
+            state.daybook[dt] = normalizeDaybookDay(state.daybook[dt], dt);
+            state.daybook[dt].push({
+              id: 'db_w_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+              party: pName,
+              amount: amt,
+              note: deptMeta[dept].label + ' (Live Balance)',
+              time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+            });
             saveLocalState();
             renderLiveWidget();
-            showToast(`₹${amt} payment ${pName} (${deptMeta[dept].label}) me add ho gayi!`);
+            showToast(`₹${amt} payment ${pName} (${deptMeta[dept].label}) Daybook & Hisab me add ho gayi!`);
           });
         });
       }
@@ -7140,6 +7379,8 @@
           daybook: state.daybook,
           daybookClearedBatches: state.daybookClearedBatches,
           settledDaybookKeys: state.settledDaybookKeys,
+          pinnedLiveBalances: state.pinnedLiveBalances,
+          partyQrData: state.partyQrData,
           hisabMeta: state.hisabMeta
         }, null, 2);
       }
