@@ -714,7 +714,7 @@
           } else if (category === 'Washing') {
             visibleCols = ['lotNo', 'tanki', 'washing', 'packing'];
           } else if (category === 'Packing') {
-            visibleCols = ['lotNo', 'washing', 'packing', 'jama'];
+            visibleCols = ['lotNo', 'fabrication', 'washing', 'packing', 'jama'];
           } else {
             visibleCols = ['lotNo', 'peice', 'size', 'fabric', category.toLowerCase()];
           }
@@ -1418,7 +1418,9 @@
 
       function getStageTotals(row, dept) {
         const comeList = getStageComeEntries(row, dept);
-        const goneList = _toSafeEntries(row?.[dept]?.goneEntries);
+        const p1GoneList = _toSafeEntries(row?.[dept]?.goneEntries);
+        const p2GoneList = row?.[dept]?.partialEnabled ? _toSafeEntries(row?.[dept]?.partial?.goneEntries) : [];
+        const goneList = [...p1GoneList, ...p2GoneList];
         const come = comeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
         const gone = goneList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
         return { come, gone, balance: come - gone, comeList, goneList };
@@ -1599,6 +1601,44 @@
                       ? `<div class="mt-1"><button type="button" ${rc.isAdmin ? `data-toggle-stage-status="${row.id}" data-stage-dept="${cellType}"` : 'disabled'} class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition bg-zinc-800 border-zinc-600 text-zinc-300">Pending</button></div>`
                       : ''))
               : '';
+
+            const hasPartial = isStage && data?.partialEnabled && data?.partial;
+            if (hasPartial) {
+              const p1Come = stageStats.come;
+              const p1Gone = _toSafeEntries(data.goneEntries).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+              const p1Bal = p1Come - p1Gone;
+              const p1Cls = data.paid ? (data.paidLight ? 'cell-paid-light' : 'cell-paid-bright') : (isClear ? 'cell-status-clear' : '');
+              const p1Sub = (p1Come || p1Gone)
+                ? `<div class="text-[10px] ${data.paid ? 'text-emerald-100' : (isClear ? 'text-zinc-800' : 'text-zinc-300')} font-medium">${p1Come} - ${p1Gone} <span class="${data.paid ? 'text-rose-200' : (isClear ? 'text-rose-700' : 'text-rose-400')} font-bold">(${p1Bal})</span></div>`
+                : '';
+
+              const p2 = data.partial;
+              const p2Name = (p2.name || '').trim();
+              const p2Clear = p2.status === 'Clear';
+              const p2Come = parseFloat(p2.comePcs) || 0;
+              const p2Gone = _toSafeEntries(p2.goneEntries).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+              const p2Bal = p2Come - p2Gone;
+              const p2Cls = p2.paid ? (p2.paidLight ? 'cell-paid-light' : 'cell-paid-bright') : (p2Clear ? 'cell-status-clear' : 'bg-zinc-900/50');
+              const p2Sub = (p2Come || p2Gone)
+                ? `<div class="text-[10px] ${p2.paid ? 'text-emerald-100' : (p2Clear ? 'text-zinc-800' : 'text-zinc-300')} font-medium">${p2Come} - ${p2Gone} <span class="${p2.paid ? 'text-rose-200' : (p2Clear ? 'text-rose-700' : 'text-rose-400')} font-bold">(${p2Bal})</span></div>`
+                : '';
+              const p2Pill = p2Clear
+                ? '<div class="mt-0.5"><span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-400 border border-amber-600 text-zinc-950">Clear</span></div>'
+                : (!p2.paid ? '<div class="mt-0.5"><span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-zinc-800 border border-zinc-600 text-zinc-300">Pending</span></div>' : '');
+
+              return `<td data-row-id="${row.id}" data-cell="${cellType}" class="${hideCls} cell-trigger cursor-pointer p-0 border-r border-zinc-800 text-center align-middle transition">
+                <div class="px-2 py-1.5 border-b border-zinc-700/90 ${p1Cls}">
+                  ${hasName ? `<div class="font-semibold text-xs leading-tight">${escapeHtml(data.name)}</div>` : `<div class="text-zinc-500 text-[11px]">+ Part 1</div>`}
+                  ${p1Sub}
+                  ${statusBtnHtml}
+                </div>
+                <div class="px-2 py-1.5 ${p2Cls}">
+                  ${p2Name ? `<div class="font-semibold text-xs leading-tight">⚡ ${escapeHtml(p2Name)}</div>` : `<div class="text-amber-300/80 text-[11px] font-semibold">⚡ + Part 2</div>`}
+                  ${p2Sub}
+                  ${p2Pill}
+                </div>
+              </td>`;
+            }
 
             return `<td data-row-id="${row.id}" data-cell="${cellType}" class="${hideCls} cell-trigger cursor-pointer px-2 py-2 border-r border-zinc-800 text-center align-middle transition ${paidClass}">
               ${hasName ? `<div class="font-semibold text-xs sm:text-sm leading-tight">${escapeHtml(data.name)}</div>` : `<div class="text-zinc-600 text-xs">+ Entry</div>`}
@@ -2202,6 +2242,28 @@
         };
         const isWashing = dept === 'washing';
         const isPacking = dept === 'packing';
+        const supportsPartial = ['tanki', 'washing', 'packing'].includes(dept);
+        function ensurePartialObj() {
+          if (!data.partial || typeof data.partial !== 'object') {
+            data.partial = {
+              name: '',
+              rate: '',
+              sendToWashing: '',
+              washingType: '',
+              ripitEnabled: false,
+              comePcs: '',
+              goneEntries: [{ date: todayISO(), peice: '' }],
+              status: 'Pending',
+              paid: false,
+              paidLight: false
+            };
+          }
+          if (!Array.isArray(data.partial.goneEntries) || !data.partial.goneEntries.length) {
+            data.partial.goneEntries = [{ date: todayISO(), peice: '' }];
+          }
+          if (!data.partial.status) data.partial.status = 'Pending';
+          return data.partial;
+        }
         const rc = getRoleConfig();
         const isOwnStageUser = !rc.isAdmin && rc.category.toLowerCase() === dept;
         const isWorkerBlocked = !rc.isAdmin && !isOwnStageUser;
@@ -2243,7 +2305,10 @@
             <div class="p-4 sm:p-5">
               <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-3">
                 <div>
-                  <h3 class="text-base font-bold text-slate-900">${titles[dept]} — Lot ${escapeHtml(row.lotNo)}</h3>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-base font-bold text-slate-900">${titles[dept]} — Lot ${escapeHtml(row.lotNo)}</h3>
+                    ${(supportsPartial && rc.isAdmin && appMode !== 'view') ? `<button id="stagePartialToggleBtn" type="button" class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border transition ${data.partialEnabled ? 'bg-amber-500 border-amber-400 text-zinc-950 shadow' : 'bg-zinc-800 border-zinc-600 text-zinc-200 hover:border-amber-400'}">${data.partialEnabled ? '⚡ Partial: ON' : '⚡ Partial'}</button>` : ''}
+                  </div>
                   ${paid ? `<div class="flex flex-wrap items-center gap-2 mt-1">
                     <span class="inline-block px-2 py-0.5 bg-green-500 text-white text-[11px] font-bold rounded-full">${unlocked ? '✓ PAID (UNLOCKED)' : '✓ PAID / READ ONLY'}</span>
                     ${(appMode !== 'view' && !unlocked) ? '<button id="stageUnlockPinBtn" type="button" class="px-2.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-bold">🔓 Edit with PIN</button>' : ''}
@@ -2339,6 +2404,93 @@
                 </div>
               </div>
 
+              ${(supportsPartial && data.partialEnabled) ? (() => {
+                const pData = ensurePartialObj();
+                const pPaid = !!pData.paid;
+                const pLocked = (pPaid && !unlocked) || appMode === 'view' || isWorkerBlocked;
+                const pRo = pLocked ? 'readonly disabled' : '';
+                const pRoCls = pLocked ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white';
+                const pGoneTot = (pData.goneEntries || []).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+                const pComeVal = parseFloat(pData.comePcs) || 0;
+                const pBal = pComeVal - pGoneTot;
+                const pGoneRowsHtml = (pData.goneEntries || []).map((g, gIdx) => `
+                  <div class="flex flex-wrap items-center gap-1.5 py-1.5 border-b border-slate-200 last:border-b-0">
+                    <input type="date" ${pRo} data-partial-gone-field="date" data-partial-gone-idx="${gIdx}" value="${escapeHtml(g.date || '')}" class="flex-1 min-w-[115px] border border-slate-300 rounded px-2 py-1 text-xs ${pRoCls}" />
+                    <input type="number" inputmode="numeric" ${pRo} data-partial-gone-field="peice" data-partial-gone-idx="${gIdx}" value="${escapeHtml(g.peice || '')}" placeholder="Piece" class="w-20 border border-slate-300 rounded px-2 py-1 text-xs ${pRoCls}" />
+                    ${(!pLocked && pData.goneEntries.length > 1) ? `<button type="button" data-remove-partial-gone="${gIdx}" class="text-rose-500 hover:text-rose-700 font-bold text-xs px-1.5 py-1">✕</button>` : ''}
+                  </div>
+                `).join('');
+                return `
+                  <div class="mt-4 pt-3 border-t-2 border-dashed border-amber-500/60 space-y-3">
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center gap-2">
+                        <span class="px-2.5 py-0.5 rounded-full bg-amber-500 text-zinc-950 text-[11px] font-extrabold">⚡ Part 2 (Partial / Dual Entry)</span>
+                        ${pPaid ? '<span class="px-2 py-0.5 rounded-full bg-green-600 text-white text-[10px] font-bold">✓ PAID</span>' : ''}
+                      </div>
+                      ${rc.isAdmin ? `<button id="partialStatusToggleBtn" type="button" ${appMode === 'view' ? 'disabled' : ''} class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${pData.status === 'Clear' ? 'bg-amber-400 border-amber-600 text-zinc-950' : 'bg-zinc-800 border-zinc-600 text-zinc-200'}">${pData.status === 'Clear' ? 'Status: Clear' : 'Status: Pending'}</button>` : ''}
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Part 2 Name</label>
+                        <input id="partialNameInput" list="dl_stage_${dept}" type="text" ${pRo} value="${escapeHtml(pData.name || '')}" placeholder="Dusre ${titles[dept]} Party / Karigar" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm ${pRoCls}" />
+                      </div>
+                      <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Part 2 Rate (₹)</label>
+                        <input id="partialRateInput" type="number" step="0.01" inputmode="decimal" ${pRo} value="${escapeHtml(pData.rate || '')}" placeholder="Rate per piece" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm ${pRoCls}" />
+                      </div>
+                      ${dept === 'tanki' ? `
+                      <div class="sm:col-span-2">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Part 2 Send To (Washing)</label>
+                        <input id="partialSendToWashingInput" list="dl_send_washing" type="text" ${pRo} value="${escapeHtml(pData.sendToWashing || '')}" placeholder="Dusre Washing party ka naam" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm ${pRoCls}" />
+                      </div>` : ''}
+                      ${isWashing ? `
+                      <div class="sm:col-span-2">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Part 2 Washing Type</label>
+                        <input id="partialWashingTypeInput" type="text" ${pRo} value="${escapeHtml(pData.washingType || '')}" placeholder="e.g. Double Dye / Enzyme" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm ${pRoCls}" />
+                      </div>` : ''}
+                      ${isPacking ? `
+                      <div class="sm:col-span-2 flex items-center justify-between p-2.5 rounded-xl border border-zinc-700 bg-zinc-900">
+                        <div>
+                          <div class="text-xs font-bold text-white">Part 2 Ripit Status</div>
+                          <div class="text-[10px] text-zinc-400">ON par Ripit, OFF par X</div>
+                        </div>
+                        <button id="partialRipitToggleBtn" type="button" ${pLocked ? 'disabled' : ''} class="px-3.5 py-1.5 rounded-lg text-xs font-extrabold border transition ${pData.ripitEnabled ? 'bg-amber-500 border-amber-400 text-zinc-950' : 'bg-zinc-800 border-zinc-600 text-zinc-300'}">
+                          ${pData.ripitEnabled ? '✓ Ripit: ON' : 'Ripit: OFF'}
+                        </button>
+                      </div>` : ''}
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                      <div class="p-2 rounded-lg bg-sky-50 border border-sky-200">
+                        <label class="block text-[10px] font-semibold text-sky-700 uppercase">Part 2 Come</label>
+                        <input id="partialComeInput" type="number" inputmode="numeric" ${pRo} value="${escapeHtml(pData.comePcs || '')}" placeholder="Pcs" class="w-full mt-0.5 text-center border border-sky-300 rounded px-1.5 py-0.5 text-sm font-extrabold text-sky-900 ${pRoCls}" />
+                      </div>
+                      <div class="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                        <div class="text-[10px] font-semibold text-emerald-700 uppercase">Part 2 Gone</div>
+                        <div id="partialGoneTotalBox" class="text-base font-extrabold text-emerald-900 mt-0.5">${pGoneTot}</div>
+                      </div>
+                      <div class="p-2 rounded-lg bg-amber-50 border border-amber-200">
+                        <div class="text-[10px] font-semibold text-amber-800 uppercase">Part 2 Bal</div>
+                        <div id="partialBalanceBox" class="text-base font-extrabold text-amber-900 mt-0.5">${pBal}</div>
+                      </div>
+                    </div>
+                    <div class="border border-slate-200 rounded-xl overflow-hidden">
+                      <div class="bg-slate-800 text-white text-xs font-bold px-3 py-2 flex items-center justify-between">
+                        <span>Part 2 Gone (Date &amp; Peice)</span>
+                        ${!pLocked ? '<button id="addPartialGoneBtn" type="button" class="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-[11px] font-bold">+ Add Gone</button>' : ''}
+                      </div>
+                      <div class="p-2.5 bg-white">${pGoneRowsHtml}</div>
+                    </div>
+                    ${rc.isAdmin && appMode !== 'view' ? `
+                    <div class="flex items-center justify-between">
+                      <button id="partialPaidBtn" type="button" class="px-3.5 py-1.5 rounded-lg font-bold text-xs shadow transition ${pPaid ? 'bg-green-600 hover:bg-green-500 text-white' : 'bg-rose-600 hover:bg-rose-500 text-white'}">
+                        ${pPaid ? '✓ Part 2 Paid' : 'Part 2 Unpaid'}
+                      </button>
+                      <button id="partialSaveOnlyBtn" type="button" class="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-extrabold shadow">Save Part 2</button>
+                    </div>` : ''}
+                  </div>
+                `;
+              })() : ''}
+
               <!-- Action Buttons -->
               <div class="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200">
                 <button id="stagePaidBtn" type="button" ${(!rc.isAdmin || appMode === 'view') ? 'disabled' : ''} class="${!rc.isAdmin ? 'hidden' : ''} px-4 py-2 rounded-lg font-bold text-xs sm:text-sm shadow transition ${paid ? 'bg-green-600 hover:bg-green-500 text-white' : (appMode === 'view' ? 'hidden' : 'bg-rose-600 hover:bg-rose-500 text-white')}">
@@ -2377,6 +2529,34 @@
             const bBox = document.getElementById('stageBalanceBox');
             if (gBox) gBox.textContent = newGone;
             if (bBox) bBox.textContent = comeTotal - newGone;
+
+            if (supportsPartial && data.partialEnabled) {
+              const pData = ensurePartialObj();
+              const pPaid = !!pData.paid;
+              const pLocked = (pPaid && !unlocked) || appMode === 'view' || isWorkerBlocked;
+              if (!pLocked) {
+                const pN = document.getElementById('partialNameInput');
+                const pR = document.getElementById('partialRateInput');
+                const pSW = document.getElementById('partialSendToWashingInput');
+                const pW = document.getElementById('partialWashingTypeInput');
+                const pC = document.getElementById('partialComeInput');
+                if (pN) pData.name = pN.value.trim();
+                if (pR) pData.rate = pR.value;
+                if (pSW) pData.sendToWashing = pSW.value.trim();
+                if (pW) pData.washingType = pW.value.trim();
+                if (pC) pData.comePcs = pC.value;
+                document.querySelectorAll('[data-partial-gone-field]').forEach(inp => {
+                  const gIdx = parseInt(inp.getAttribute('data-partial-gone-idx'), 10);
+                  const f = inp.getAttribute('data-partial-gone-field');
+                  if (pData.goneEntries[gIdx]) pData.goneEntries[gIdx][f] = inp.value;
+                });
+                const pGone = (pData.goneEntries || []).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+                const pgBox = document.getElementById('partialGoneTotalBox');
+                const pbBox = document.getElementById('partialBalanceBox');
+                if (pgBox) pgBox.textContent = pGone;
+                if (pbBox) pbBox.textContent = (parseFloat(pData.comePcs) || 0) - pGone;
+              }
+            }
           }
 
           ['stageNameInput', 'stageRateInput', 'stageWashingTypeInput', 'stageSendToWashingInput', 'stageSendToPackingInput'].forEach(id => {
@@ -2386,6 +2566,133 @@
           document.querySelectorAll('[data-gone-field]').forEach(inp => {
             inp.addEventListener('input', syncInputsToData);
           });
+
+          const partialToggleBtn = document.getElementById('stagePartialToggleBtn');
+          if (partialToggleBtn) {
+            partialToggleBtn.addEventListener('click', () => {
+              syncInputsToData();
+              data.partialEnabled = !data.partialEnabled;
+              if (data.partialEnabled) ensurePartialObj();
+              row.updatedBy = state.activeUser;
+              row.updatedAt = Date.now();
+              saveLocalState();
+              renderTable();
+              renderStageModalBody();
+            });
+          }
+
+          ['partialNameInput', 'partialRateInput', 'partialSendToWashingInput', 'partialWashingTypeInput', 'partialComeInput'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('input', syncInputsToData);
+          });
+          document.querySelectorAll('[data-partial-gone-field]').forEach(inp => {
+            inp.addEventListener('input', syncInputsToData);
+          });
+
+          const addPartialBtn = document.getElementById('addPartialGoneBtn');
+          if (addPartialBtn) {
+            addPartialBtn.addEventListener('click', () => {
+              syncInputsToData();
+              const pData = ensurePartialObj();
+              pData.goneEntries.push({ date: todayISO(), peice: '' });
+              renderStageModalBody();
+            });
+          }
+
+          document.querySelectorAll('[data-remove-partial-gone]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              syncInputsToData();
+              const pData = ensurePartialObj();
+              const gIdx = parseInt(btn.getAttribute('data-remove-partial-gone'), 10);
+              pData.goneEntries.splice(gIdx, 1);
+              renderStageModalBody();
+            });
+          });
+
+          const pRipitBtn = document.getElementById('partialRipitToggleBtn');
+          if (pRipitBtn) {
+            pRipitBtn.addEventListener('click', () => {
+              syncInputsToData();
+              const pData = ensurePartialObj();
+              pData.ripitEnabled = !pData.ripitEnabled;
+              renderStageModalBody();
+            });
+          }
+
+          const pStatusBtn = document.getElementById('partialStatusToggleBtn');
+          if (pStatusBtn) {
+            pStatusBtn.addEventListener('click', () => {
+              syncInputsToData();
+              const pData = ensurePartialObj();
+              pData.status = pData.status === 'Clear' ? 'Pending' : 'Clear';
+              saveLocalState();
+              renderTable();
+              renderStageModalBody();
+            });
+          }
+
+          const pPaidBtn = document.getElementById('partialPaidBtn');
+          if (pPaidBtn) {
+            pPaidBtn.addEventListener('click', () => {
+              syncInputsToData();
+              const pData = ensurePartialObj();
+              pData.paid = !pData.paid;
+              if (pData.paid) pData.status = 'Clear';
+              row.updatedBy = state.activeUser;
+              row.updatedAt = Date.now();
+              saveLocalState();
+              renderTable();
+              renderStageModalBody();
+              showToast(pData.paid ? 'Part 2 marked Paid' : 'Part 2 marked Unpaid');
+            });
+          }
+
+          function syncTankiPartialToWashing() {
+            if (dept !== 'tanki' || !data.partialEnabled || !data.partial) return;
+            const w1 = String(row.washing?.name || '').trim();
+            const w2 = String(data.partial.sendToWashing || '').trim();
+            if (w1 && w2 && w1.toLowerCase() !== w2.toLowerCase()) {
+              if (!row.washing) row.washing = { washingType: '', rate: '', name: w1, goneEntries: [{ date: '', peice: '' }], status: 'Pending', paid: false };
+              row.washing.partialEnabled = true;
+              if (!row.washing.partial || typeof row.washing.partial !== 'object') {
+                row.washing.partial = {
+                  name: w2,
+                  rate: '',
+                  washingType: '',
+                  ripitEnabled: false,
+                  comePcs: '',
+                  goneEntries: [{ date: todayISO(), peice: '' }],
+                  status: 'Pending',
+                  paid: false,
+                  paidLight: false
+                };
+              } else {
+                row.washing.partial.name = w2;
+              }
+              const p2Gone = _toSafeEntries(data.partial.goneEntries).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+              if (p2Gone > 0 && !String(row.washing.partial.comePcs || '').trim()) {
+                row.washing.partial.comePcs = String(p2Gone);
+              }
+            }
+          }
+
+          const pSaveOnlyBtn = document.getElementById('partialSaveOnlyBtn');
+          if (pSaveOnlyBtn) {
+            pSaveOnlyBtn.addEventListener('click', () => {
+              syncInputsToData();
+              syncTankiPartialToWashing();
+              const pData = ensurePartialObj();
+              if (String(pData.name || '').trim() || _toSafeEntries(pData.goneEntries).length > 0 || parseFloat(pData.comePcs) > 0) {
+                cascadePreviousStagesClear(row, dept);
+              }
+              row.updatedBy = state.activeUser;
+              row.updatedAt = Date.now();
+              saveLocalState();
+              renderTable();
+              closeModal();
+              showToast(titles[dept] + ' Part 2 saved');
+            });
+          }
 
           const ripitToggleBtn = document.getElementById('stageRipitToggleBtn');
           if (ripitToggleBtn && !isLocked) {
@@ -2485,6 +2792,7 @@
           if (saveBtn) {
             saveBtn.addEventListener('click', () => {
               syncInputsToData();
+              syncTankiPartialToWashing();
               if (dept === 'packing') applyJamaAutoClear(row);
               const hasStageEntry = String(data.name || '').trim() !== '' || _toSafeEntries(data.goneEntries).length > 0;
               if (hasStageEntry || data.status === 'Clear' || data.paid) cascadePreviousStagesClear(row, dept);
@@ -2655,9 +2963,18 @@
           } else {
             const d = r[dept];
             const needsClear = ['fabrication', 'washing', 'packing'].includes(dept);
-            if (d && !d.paid && (!needsClear || d.status === 'Clear') && (d.name || '').trim()) {
-              const n = d.name.trim();
-              counts[n] = (counts[n] || 0) + 1;
+            const p1Match = d && !d.paid && (!needsClear || d.status === 'Clear') && (d.name || '').trim();
+            const p2 = (d && d.partialEnabled && d.partial) ? d.partial : null;
+            const p2Match = p2 && !p2.paid && (!needsClear || p2.status === 'Clear') && (p2.name || '').trim();
+            if (p1Match) {
+              const n1 = d.name.trim();
+              counts[n1] = (counts[n1] || 0) + 1;
+            }
+            if (p2Match) {
+              const n2 = p2.name.trim();
+              if (!p1Match || n2 !== d.name.trim()) {
+                counts[n2] = (counts[n2] || 0) + 1;
+              }
             }
           }
         });
@@ -2670,7 +2987,14 @@
         }
 
         const needsClear = ['fabrication', 'washing', 'packing'].includes(dept);
-        return state.rows.filter(r => r[dept] && !r[dept].paid && (!needsClear || r[dept].status === 'Clear') && (r[dept].name || '').trim() === name);
+        return state.rows.filter(r => {
+          const d = r[dept];
+          if (!d) return false;
+          const p1Ok = !d.paid && (!needsClear || d.status === 'Clear') && (d.name || '').trim() === name;
+          const p2 = (d.partialEnabled && d.partial) ? d.partial : null;
+          const p2Ok = p2 && !p2.paid && (!needsClear || p2.status === 'Clear') && (p2.name || '').trim() === name;
+          return p1Ok || p2Ok;
+        });
       }
 
       function getDeptRowValues(dept, r, name, entry) {
@@ -2681,6 +3005,37 @@
         }
         if (['fabrication', 'tanki', 'washing', 'packing'].includes(dept)) {
           const d = r[dept] || {};
+          const needsClear = ['fabrication', 'washing', 'packing'].includes(dept);
+          const p1Ok = !d.paid && (!needsClear || d.status === 'Clear') && (!name || (d.name || '').trim() === name);
+          const p2 = (d.partialEnabled && d.partial) ? d.partial : null;
+          const p2Ok = p2 && !p2.paid && (!needsClear || p2.status === 'Clear') && (!name || (p2.name || '').trim() === name);
+
+          if (d.partialEnabled && p2) {
+            const p1ComeList = getStageComeEntries(r, dept);
+            const p1Come = p1ComeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+            const p1GoneList = _toSafeEntries(d.goneEntries);
+            const p1Gone = p1GoneList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+
+            const p2GoneList = _toSafeEntries(p2.goneEntries);
+            const p2Gone = p2GoneList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+            const p2Come = parseFloat(p2.comePcs) || p2Gone || 0;
+
+            if (p2Ok && !p1Ok) {
+              const rate2 = parseFloat(p2.rate || entry.rate) || 0;
+              const d2 = (p2GoneList[0] && p2GoneList[0].date) ? p2GoneList[0].date : '';
+              return { pcs: p2Come, come: p2Come, gone: p2Gone, rate: rate2, amount: p2Come * rate2, date: entry.date || d2 || r.date || '', rateReadonly: true };
+            }
+            if (p1Ok && p2Ok) {
+              const rate1 = parseFloat(d.rate || entry.rate) || 0;
+              const rate2 = parseFloat(p2.rate || d.rate || entry.rate) || 0;
+              const totCome = p1Come + p2Come;
+              const totGone = p1Gone + p2Gone;
+              const totAmt = (p1Come * rate1) + (p2Come * rate2);
+              const firstDate = (p1GoneList[0] && p1GoneList[0].date) ? p1GoneList[0].date : ((p2GoneList[0] && p2GoneList[0].date) ? p2GoneList[0].date : '');
+              return { pcs: totCome, come: totCome, gone: totGone, rate: rate1, amount: totAmt, date: entry.date || firstDate || r.date || '', rateReadonly: true };
+            }
+          }
+
           const st = getStageTotals(r, dept);
           const come = st.come;
           const gone = st.gone;
@@ -3718,8 +4073,19 @@
             r.masterPaid = true;
             r.masterPaidLight = true;
           } else {
-            r[type].paid = true;
-            r[type].paidLight = true;
+            const dObj = r[type];
+            const needsClear = ['fabrication', 'washing', 'packing'].includes(type);
+            const p1Match = dObj && !dObj.paid && (!needsClear || dObj.status === 'Clear') && (dObj.name || '').trim() === name;
+            const p2Obj = (dObj && dObj.partialEnabled && dObj.partial) ? dObj.partial : null;
+            const p2Match = p2Obj && !p2Obj.paid && (!needsClear || p2Obj.status === 'Clear') && (p2Obj.name || '').trim() === name;
+            if (p1Match || !dObj.partialEnabled) {
+              dObj.paid = true;
+              dObj.paidLight = true;
+            }
+            if (p2Match) {
+              p2Obj.paid = true;
+              p2Obj.paidLight = true;
+            }
             cascadePreviousStagesClear(r, type);
           }
           r.updatedBy = state.activeUser;
@@ -5467,6 +5833,9 @@
               ${activeQr ? `
                 <div class="text-[11px] font-extrabold text-emerald-400 mb-2">✓ Active: ${escapeHtml(activeQr.label || 'QR')}</div>
                 <img src="${activeQr.image}" alt="Active QR Code" class="max-h-64 w-auto rounded-xl bg-white p-2 shadow-lg object-contain" />
+                <button id="partyShareQrWaBtn" type="button" class="mt-3 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow-lg transition flex items-center gap-1.5">
+                  📤 Share QR on WhatsApp
+                </button>
               ` : `
                 <div class="text-center space-y-1.5 py-6">
                   <div class="text-3xl">📷</div>
@@ -5623,6 +5992,39 @@
             }
             if (digits.length === 10) digits = '91' + digits;
             window.open('https://wa.me/' + digits, '_blank');
+          });
+        }
+
+        const shareQrBtn = document.getElementById('partyShareQrWaBtn');
+        if (shareQrBtn && activeQr) {
+          shareQrBtn.addEventListener('click', async () => {
+            const safeName = (partyName || 'Party').replace(/[^a-zA-Z0-9_-]+/g, '_');
+            const fileName = safeName + '_QR.jpg';
+            const shareText = partyName + ' (' + (activeQr.label || 'QR') + ') Payment QR Code';
+            try {
+              const res = await fetch(activeQr.image);
+              const blob = await res.blob();
+              const file = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+              if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+                await navigator.share({
+                  files: [file],
+                  title: partyName + ' QR Code',
+                  text: shareText
+                });
+                return;
+              }
+            } catch (err) {
+              if (err && err.name === 'AbortError') return;
+            }
+            // Fallback for browsers without file-share API: download image & open WhatsApp contact picker
+            const a = document.createElement('a');
+            a.href = activeQr.image;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.open('https://wa.me/?text=' + encodeURIComponent(shareText), '_blank');
+            showToast('QR image download ho gaya — WhatsApp me kisi ko bhi select karke attach karein');
           });
         }
       }
