@@ -482,20 +482,18 @@
       color: #4ade80 !important; /* Payment: Bright Green */
       font-weight: 800 !important;
     }
-    /* Footer Total Column Colors */
+    /* Footer Total Column Colors (High Contrast on 3D Orange Footer) */
     #hisabPrintArea tfoot td#hisabFooterComeTotal,
     #hisabPrintArea tfoot td#hisabFooterPeiceTotal,
     #hisabPrintArea tfoot td#savedFooterCome,
-    #hisabPrintArea tfoot td#savedFooterPeice {
-      color: #38bdf8 !important;
-    }
+    #hisabPrintArea tfoot td#savedFooterPeice,
     #hisabPrintArea tfoot td#hisabFooterGoneTotal,
-    #hisabPrintArea tfoot td#savedFooterGone {
-      color: #34d399 !important;
-    }
+    #hisabPrintArea tfoot td#savedFooterGone,
     #hisabPrintArea tfoot td#hisabFooterAmountTotal,
     #hisabPrintArea tfoot td#savedFooterAmt {
-      color: #fb923c !important;
+      color: #ffffff !important;
+      font-weight: 900 !important;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75) !important;
     }
     #hisabPrintArea tfoot tr {
       background-color: #181d2b !important;
@@ -1352,6 +1350,65 @@
       function getAdminPassword(adminName) {
         const who = adminName || state.activeUser || 'Shameem';
         return (state.adminPasswords && state.adminPasswords[who]) ? String(state.adminPasswords[who]) : '';
+      }
+
+      function compressPiecePhotoFile(file, cb) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 720;
+            let w = img.width, h = img.height;
+            if (w > h && w > maxDim) { h = Math.round(h * maxDim / w); w = maxDim; }
+            else if (h >= w && h > maxDim) { w = Math.round(w * maxDim / h); h = maxDim; }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            cb(canvas.toDataURL('image/jpeg', 0.72));
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function openPiecePhotoViewer(title, dataUrl) {
+        if (!dataUrl) return;
+        let overlay = document.getElementById('piecePhotoViewerOverlay');
+        if (!overlay) {
+          overlay = document.createElement('div');
+          overlay.id = 'piecePhotoViewerOverlay';
+          overlay.className = 'fixed inset-0 z-[90] bg-black/90 flex flex-col items-center justify-center p-3';
+          document.body.appendChild(overlay);
+        }
+        overlay.innerHTML = `
+          <div class="w-full max-w-2xl bg-[#111c33] border-2 border-[#3b5888] rounded-2xl overflow-hidden shadow-2xl">
+            <div class="flex items-center justify-between px-4 py-2.5 bg-[#0d1629] border-b border-zinc-700">
+              <div class="text-sm font-extrabold text-amber-400">${escapeHtml(title || 'Piece Photo')}</div>
+              <div class="flex items-center gap-2">
+                <a href="${dataUrl}" download="${escapeHtml((title || 'piece_photo').replace(/[^a-zA-Z0-9_-]+/g, '_'))}.jpg" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">⬇️ Save</a>
+                <button id="closePiecePhotoViewerBtn" type="button" class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-white font-bold">✕</button>
+              </div>
+            </div>
+            <div class="p-3 flex items-center justify-center bg-black/50 max-h-[80dvh] overflow-auto">
+              <img src="${dataUrl}" alt="${escapeHtml(title || 'Piece Photo')}" class="max-w-full max-h-[72dvh] rounded-xl object-contain" />
+            </div>
+          </div>
+        `;
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+        document.getElementById('closePiecePhotoViewerBtn').addEventListener('click', () => {
+          overlay.classList.add('hidden');
+          overlay.classList.remove('flex');
+        });
+        overlay.onclick = (ev) => {
+          if (ev.target === overlay) {
+            overlay.classList.add('hidden');
+            overlay.classList.remove('flex');
+          }
+        };
       }
 
       function resizeAdminPhotoFile(file, cb) {
@@ -2450,6 +2507,9 @@
               subHtml = `<div class="sub-text text-[11px] ${data?.paid ? 'text-emerald-100' : (isClear ? 'text-zinc-800' : 'text-zinc-400')} mt-0.5">${escapeHtml(data.peice + ' pcs')}</div>`;
             }
 
+            const hasPiecePhotos = ['fabrication', 'washing', 'packing'].includes(cellType) && (data?.comePhoto || data?.gonePhoto);
+            const photoCount = (data?.comePhoto ? 1 : 0) + (data?.gonePhoto ? 1 : 0);
+            const photoBadgeHtml = hasPiecePhotos ? `<div class="mt-0.5"><span class="inline-block px-1.5 py-0.2 rounded-full bg-sky-900/80 border border-sky-500/60 text-sky-300 text-[9px] font-bold">📷 ${photoCount}/2</span></div>` : '';
             const activePending = isStage ? getActivePendingDept(row) : null;
             const showPendingPill = isStage && !isClear && !data?.paid && activePending === cellType;
             const statusBtnHtml = isStage
@@ -2501,6 +2561,7 @@
             return `<td data-row-id="${row.id}" data-cell="${cellType}" class="${hideCls} cell-trigger cursor-pointer px-2 py-2 border-r border-zinc-800 text-center align-middle transition ${paidClass}">
               ${hasName ? `<div class="font-semibold text-xs sm:text-sm leading-tight">${escapeHtml(data.name)}</div>` : `<div class="text-zinc-600 text-xs">+ Entry</div>`}
               ${subHtml}
+              ${photoBadgeHtml}
               ${statusBtnHtml}
             </td>`;
           }
@@ -2661,6 +2722,7 @@
         backdrop.classList.add('flex');
       }
 
+      let refreshHisabOnModalClose = false;
       function closeModal() {
         const backdrop = document.getElementById('modalBackdrop');
         const content = document.getElementById('modalContent');
@@ -2670,6 +2732,13 @@
         if (content) {
           content.classList.remove('w-screen', 'h-[100dvh]', 'max-w-none', 'max-h-none', 'rounded-none', 'border-0');
           content.classList.add('rounded-2xl', 'max-w-lg', 'max-h-[92vh]', 'border', 'border-zinc-700');
+        }
+        if (refreshHisabOnModalClose) {
+          refreshHisabOnModalClose = false;
+          const hOv = document.getElementById('hisabOverlay');
+          if (hOv && !hOv.classList.contains('hidden') && !currentHisab.isSavedView) {
+            renderHisabContent();
+          }
         }
       }
 
@@ -3280,6 +3349,52 @@
                 </div>
               </div>
 
+              ${['fabrication', 'washing', 'packing'].includes(dept) ? `
+              <!-- Come & Gone Piece Photos (Camera & Gallery Upload) -->
+              <div class="mb-3 p-3 rounded-xl border border-zinc-700 bg-[#121c33] space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400">📸 Piece Photos (Come &amp; Gone)</span>
+                  <span class="text-[10px] text-zinc-400">Tap photo to zoom</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <!-- Come Piece Photo -->
+                  <div class="p-2.5 rounded-xl bg-[#0e1629] border border-sky-700/50 flex flex-col items-center gap-2">
+                    <div class="text-[11px] font-bold text-sky-300">Come Piece Photo</div>
+                    ${data.comePhoto
+                      ? `<div class="relative w-full h-24 rounded-lg overflow-hidden border border-sky-500/50 bg-black/40 cursor-pointer" id="viewComePhotoBox">
+                           <img src="${data.comePhoto}" alt="Come Piece" class="w-full h-full object-cover" />
+                           ${!isLocked ? `<button id="removeComePhotoBtn" type="button" title="Remove Come Photo" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-rose-600 text-white text-[10px] font-bold shadow">✕</button>` : ''}
+                         </div>`
+                      : `<div class="w-full h-20 rounded-lg border border-dashed border-zinc-700 flex items-center justify-center text-[11px] text-zinc-500">No Come Photo</div>`}
+                    ${!isLocked ? `
+                    <div class="flex items-center gap-1.5 w-full">
+                      <button id="comePhotoCamBtn" type="button" class="flex-1 py-1.5 px-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-bold">📷 Camera</button>
+                      <button id="comePhotoGalBtn" type="button" class="flex-1 py-1.5 px-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">🖼️ Gallery</button>
+                      <input id="comePhotoCamInput" type="file" accept="image/*" capture="environment" class="hidden" />
+                      <input id="comePhotoGalInput" type="file" accept="image/*" class="hidden" />
+                    </div>` : ''}
+                  </div>
+
+                  <!-- Gone Piece Photo -->
+                  <div class="p-2.5 rounded-xl bg-[#0e1629] border border-emerald-700/50 flex flex-col items-center gap-2">
+                    <div class="text-[11px] font-bold text-emerald-300">Gone Piece Photo</div>
+                    ${data.gonePhoto
+                      ? `<div class="relative w-full h-24 rounded-lg overflow-hidden border border-emerald-500/50 bg-black/40 cursor-pointer" id="viewGonePhotoBox">
+                           <img src="${data.gonePhoto}" alt="Gone Piece" class="w-full h-full object-cover" />
+                           ${!isLocked ? `<button id="removeGonePhotoBtn" type="button" title="Remove Gone Photo" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-rose-600 text-white text-[10px] font-bold shadow">✕</button>` : ''}
+                         </div>`
+                      : `<div class="w-full h-20 rounded-lg border border-dashed border-zinc-700 flex items-center justify-center text-[11px] text-zinc-500">No Gone Photo</div>`}
+                    ${!isLocked ? `
+                    <div class="flex items-center gap-1.5 w-full">
+                      <button id="gonePhotoCamBtn" type="button" class="flex-1 py-1.5 px-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold">📷 Camera</button>
+                      <button id="gonePhotoGalBtn" type="button" class="flex-1 py-1.5 px-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[10px] font-bold">🖼️ Gallery</button>
+                      <input id="gonePhotoCamInput" type="file" accept="image/*" capture="environment" class="hidden" />
+                      <input id="gonePhotoGalInput" type="file" accept="image/*" class="hidden" />
+                    </div>` : ''}
+                  </div>
+                </div>
+              </div>` : ''}
+
               ${(supportsPartial && data.partialEnabled) ? (() => {
                 const pData = ensurePartialObj();
                 const pPaid = !!pData.paid;
@@ -3442,6 +3557,57 @@
           document.querySelectorAll('[data-gone-field]').forEach(inp => {
             inp.addEventListener('input', syncInputsToData);
           });
+
+          function bindPiecePhotoHandlers(key, camBtnId, galBtnId, camInpId, galInpId, viewBoxId, removeBtnId, label) {
+            const vBox = document.getElementById(viewBoxId);
+            if (vBox) {
+              vBox.addEventListener('click', (ev) => {
+                if (ev.target && ev.target.id === removeBtnId) return;
+                openPiecePhotoViewer(titles[dept] + ' Lot ' + row.lotNo + ' — ' + label, data[key]);
+              });
+            }
+            const rBtn = document.getElementById(removeBtnId);
+            if (rBtn) {
+              rBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                syncInputsToData();
+                data[key] = '';
+                row.updatedBy = state.activeUser;
+                row.updatedAt = Date.now();
+                saveLocalState();
+                renderTable();
+                renderStageModalBody();
+                showToast(label + ' removed');
+              });
+            }
+            const camBtn = document.getElementById(camBtnId);
+            const galBtn = document.getElementById(galBtnId);
+            const camInp = document.getElementById(camInpId);
+            const galInp = document.getElementById(galInpId);
+            if (camBtn && camInp) camBtn.addEventListener('click', () => camInp.click());
+            if (galBtn && galInp) galBtn.addEventListener('click', () => galInp.click());
+            [camInp, galInp].forEach(inp => {
+              if (!inp) return;
+              inp.addEventListener('change', (ev) => {
+                const file = ev.target.files && ev.target.files[0];
+                if (!file) return;
+                compressPiecePhotoFile(file, (b64) => {
+                  syncInputsToData();
+                  data[key] = b64;
+                  row.updatedBy = state.activeUser;
+                  row.updatedAt = Date.now();
+                  saveLocalState();
+                  renderTable();
+                  renderStageModalBody();
+                  showToast(label + ' uploaded!');
+                });
+              });
+            });
+          }
+          if (['fabrication', 'washing', 'packing'].includes(dept)) {
+            bindPiecePhotoHandlers('comePhoto', 'comePhotoCamBtn', 'comePhotoGalBtn', 'comePhotoCamInput', 'comePhotoGalInput', 'viewComePhotoBox', 'removeComePhotoBtn', 'Come Piece Photo');
+            bindPiecePhotoHandlers('gonePhoto', 'gonePhotoCamBtn', 'gonePhotoGalBtn', 'gonePhotoCamInput', 'gonePhotoGalInput', 'viewGonePhotoBox', 'removeGonePhotoBtn', 'Gone Piece Photo');
+          }
 
           const partialToggleBtn = document.getElementById('stagePartialToggleBtn');
           if (partialToggleBtn) {
@@ -4266,7 +4432,7 @@
             peice: `<td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="number" inputmode="numeric" data-hisab-lot-field="peice" data-lot-id="${r.id}" value="${escapeHtml(vals.pcs ? String(vals.pcs) : '')}" placeholder="0" class="text-right font-semibold border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" /></td>`,
             rate: `<td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="number" step="0.01" inputmode="decimal" data-hisab-field="rate" data-lot-id="${r.id}" value="${escapeHtml(displayRate)}" placeholder="0" class="text-right border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" /></td>`,
             amount: `<td data-hisab-amount-cell="${r.id}" class="px-2 py-2 text-right font-bold text-slate-900 border-r border-slate-200 whitespace-nowrap">₹${vals.amount.toFixed(0)}</td>`,
-            action: `<td class="px-1.5 py-2 text-center no-print" data-html2canvas-ignore="true">${currentHisab.readOnlyUser ? (type === 'fabrication' ? `<button type="button" data-req-rate-lot="${r.id}" data-curr-rate="${escapeHtml(displayRate)}" class="px-2 py-1 rounded text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950">📩 Req</button>` : '<span class="text-[10px] text-zinc-500">Read</span>') : `<button type="button" data-toggle-ignore="${r.id}" class="px-2 py-1 rounded text-[11px] font-bold transition ${isIgnored ? 'bg-amber-500 text-slate-950' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">${isIgnored ? 'Ignored' : 'Ignore'}</button>`}</td>`
+            action: `<td class="px-1.5 py-2 text-center no-print whitespace-nowrap" data-html2canvas-ignore="true">${currentHisab.readOnlyUser ? (type === 'fabrication' ? `<button type="button" data-req-rate-lot="${r.id}" data-curr-rate="${escapeHtml(displayRate)}" class="px-2 py-1 rounded text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950">📩 Req</button>` : '<span class="text-[10px] text-zinc-500">Read</span>') : `<div class="inline-flex items-center gap-1"><button type="button" data-edit-main-cell="${r.id}" title="Main Table Cell se Come/Gone Edit karein" class="px-1.5 py-1 rounded text-[11px] font-bold bg-sky-600 hover:bg-sky-500 text-white">✏️</button><button type="button" data-toggle-ignore="${r.id}" class="px-2 py-1 rounded text-[11px] font-bold transition ${isIgnored ? 'bg-amber-500 text-slate-950' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">${isIgnored ? 'Ignored' : 'Ignore'}</button></div>`}</td>`
           };
           return `<tr class="border-b border-slate-200 ${isIgnored ? 'bg-slate-100 opacity-50 no-print' : ''}" ${isIgnored ? 'data-html2canvas-ignore="true"' : ''}>${cols.map(c => cellMap[c.key] || '').join('')}</tr>`;
         }).join('');
@@ -4715,6 +4881,8 @@
               fillMissingLotsUpTo(enteredLot, targetRow.id);
             }
             normalizeRowStages(targetRow);
+            const preStats = isStageDept ? getStageStats(targetRow, type) : { come: 0, gone: 0 };
+            const hadPrevComeOrGone = isStageDept && (preStats.come > 0 || preStats.gone > 0 || ((targetRow[type]?.goneEntries || []).some(g => (parseFloat(g.peice) || 0) > 0)));
             if (type === 'master') {
               targetRow.masterName = name;
               if (dr.peice) targetRow.peice = dr.peice;
@@ -4769,7 +4937,9 @@
                 if (typeof nextEl.select === 'function') nextEl.select();
               }
             }, 0);
-            showToast('Lot ' + enteredLot + ' Hisab me add ho gayi' + (isStageDept ? ' (Status: Clear)' : ''));
+            showToast(hadPrevComeOrGone
+              ? ('Lot ' + enteredLot + ' me pehle se Come/Gone entry hai — ✏️ se Main Cell edit karein')
+              : ('Lot ' + enteredLot + ' Hisab me add ho gayi' + (isStageDept ? ' (Status: Clear)' : '')));
           });
         });
 
@@ -4857,6 +5027,17 @@
             }
             saveLocalState();
             recalcHisabTotalsOnly();
+          });
+        });
+
+        area.querySelectorAll('[data-edit-main-cell]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const lotId = btn.getAttribute('data-edit-main-cell');
+            if (!lotId) return;
+            refreshHisabOnModalClose = true;
+            if (type === 'master') openMasterCellModal(lotId);
+            else if (['fabrication', 'tanki', 'washing', 'packing'].includes(type)) openStageModal(lotId, type, true);
+            else openJobModal(lotId, type);
           });
         });
 
@@ -9163,7 +9344,9 @@
             background: #131c2e !important;
           }
           .jpeg-card-theme tbody td {
-            padding: 4px 5px !important;
+            padding: 3px 5px 5px 5px !important;
+            vertical-align: middle !important;
+            line-height: 1.15 !important;
             border-color: #1b2538 !important;
           }
           .jpeg-card-theme .jpeg-pill-cell {
@@ -9172,6 +9355,8 @@
             border-bottom: 3px solid #0c111c !important;
             border-radius: 8px !important;
             box-shadow: 0 2px 4px rgba(0,0,0,0.35) !important;
+            line-height: 1.15 !important;
+            padding: 2px 7px 6px 7px !important;
           }
         `;
         clone.classList.add('jpeg-card-theme');
@@ -9315,8 +9500,8 @@
             div.style.width = '100%';
             div.style.height = 'auto';
             div.style.minHeight = '0';
-            div.style.lineHeight = '1.45';
-            div.style.padding = '3px 7px';
+            div.style.lineHeight = '1.15';
+            div.style.padding = '2px 7px 6px 7px';
             div.style.boxSizing = 'border-box';
             div.style.backgroundColor = '#1c2233';
             div.style.border = '1px solid #2d354b';
@@ -9365,8 +9550,8 @@
         clone.querySelectorAll('tbody td .relative.border, tbody td span.rounded-md, tbody td span.rounded').forEach(el => {
           el.style.height = 'auto';
           el.style.minHeight = '0';
-          el.style.lineHeight = '1.45';
-          el.style.padding = '3px 7px';
+          el.style.lineHeight = '1.15';
+          el.style.padding = '2px 7px 6px 7px';
           el.style.boxSizing = 'border-box';
           if (el.classList.contains('relative')) {
             el.style.display = 'block';
@@ -9376,7 +9561,7 @@
           }
         });
         clone.querySelectorAll('tbody td span[data-pay-date-label], tbody td span[data-saved-pdate-label], tbody td span[data-post-pdate-label]').forEach(el => {
-          el.style.lineHeight = '1.45';
+          el.style.lineHeight = '1.15';
           el.style.display = 'inline-block';
         });
 
