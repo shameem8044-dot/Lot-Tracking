@@ -980,6 +980,35 @@
     #mainTableElement tbody tr.row-fully-locked td .sub-text {
       color: #dcfce7 !important;
     }
+    #mainTableElement tbody tr.row-selected td {
+      border-top: 2px solid #fbbf24 !important;
+      border-bottom: 3px solid #f59e0b !important;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.4) !important;
+    }
+    #mainTableElement tbody tr.row-selected:not(.row-fully-locked) td:not(.cell-paid-bright):not(.cell-paid-light):not(.cell-status-clear):not(.bg-green-700):not(.bg-rose-700):not(.bg-blue-700):not(.bg-black) {
+      background: linear-gradient(180deg, #5c3f0a 0%, #3b2705 100%) !important;
+      border-color: #f59e0b !important;
+    }
+    #mainTableElement tbody tr.row-selected td.sticky-lot {
+      background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%) !important;
+      border: 2px solid #fef08a !important;
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.65), 2px 0 8px -2px rgba(0, 0, 0, 0.65) !important;
+    }
+    #mainTableElement tbody tr.row-selected td.sticky-lot,
+    #mainTableElement tbody tr.row-selected td.sticky-lot input,
+    #mainTableElement tbody tr.row-selected td.sticky-lot > div {
+      color: #090d16 !important;
+    }
+    #hisabPrintArea tbody tr.hisab-row-selected td {
+      background: linear-gradient(180deg, #5c3f0a 0%, #3b2705 100%) !important;
+      border-top: 2px solid #fbbf24 !important;
+      border-bottom: 2px solid #f59e0b !important;
+      box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.35) !important;
+    }
+    #hisabPrintArea tbody tr.hisab-row-selected td:first-child {
+      background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%) !important;
+      color: #090d16 !important;
+    }
     #mainTableElement tbody td > div:not(.cell-paid-bright):not(.cell-paid-light):not(.cell-status-clear),
     #mainTableElement tbody td > button:not(.cell-paid-bright):not(.cell-paid-light):not(.cell-status-clear) {
       background: transparent !important;
@@ -1114,12 +1143,12 @@
     </div>
 
     <!-- Pinned Search Bar + Horizontal Scrolling Action Buttons Row -->
-    <div id="topRow2" class="bg-[#161922] px-2.5 py-1.5 flex items-center gap-1.5 border-b border-zinc-800">
+    <div class="bg-[#161922] px-2.5 py-1.5 flex items-center gap-1.5 border-b border-zinc-800">
       <div class="flex items-center gap-1 shrink-0">
         <input id="searchInput" type="text" placeholder="Search Lot, Name..." class="w-32 sm:w-44 bg-[#0b0d11] border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400" />
         <button id="clearSearchBtn" type="button" class="hidden px-2 py-1 bg-zinc-800 hover:bg-zinc-700 rounded text-zinc-200 text-xs">✕</button>
       </div>
-      <div class="flex items-center gap-1.5 overflow-x-auto flex-nowrap no-scrollbar flex-1 min-w-0">
+      <div id="topRow2" class="flex items-center gap-1.5 overflow-x-auto flex-nowrap no-scrollbar flex-1 min-w-0">
         <button id="addRowBtn" type="button" class="edit-only-control px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs shrink-0 whitespace-nowrap shadow transition">
           + Add Row
         </button>
@@ -1406,8 +1435,8 @@
         return (state.adminPasswords && state.adminPasswords[who]) ? String(state.adminPasswords[who]) : '';
       }
 
-      const PIECE_PHOTO_MAX_DIM = 720;
-      const PIECE_PHOTO_QUALITY = 0.78;
+      const PIECE_PHOTO_MAX_DIM = 540;
+      const PIECE_PHOTO_QUALITY = 0.65;
       const PIECE_PHOTO_TTL_DAYS = 270;
       const PIECE_PHOTO_TTL_MS = PIECE_PHOTO_TTL_DAYS * 24 * 60 * 60 * 1000;
 
@@ -1809,31 +1838,98 @@
         });
       }
 
-      function openPiecePhotoViewer(title, dataUrl) {
-        if (!dataUrl) return;
+      function openPiecePhotoViewer(title, dataUrl, galleryItems, startIdx) {
+        const slides = (Array.isArray(galleryItems) && galleryItems.length)
+          ? galleryItems
+          : (dataUrl ? [{ title: title || 'Piece Photo', src: dataUrl, name: '', ts: 0 }] : []);
+        if (!slides.length) return;
+        let curIdx = Math.max(0, Math.min(slides.length - 1, Number(startIdx) || 0));
+
         let overlay = document.getElementById('piecePhotoViewerOverlay');
         if (!overlay) {
           overlay = document.createElement('div');
           overlay.id = 'piecePhotoViewerOverlay';
-          overlay.className = 'fixed inset-0 z-[90] bg-black/90 flex flex-col items-center justify-center p-3';
           document.body.appendChild(overlay);
         }
+        overlay.className = 'fixed inset-0 z-[120] bg-black/95 flex flex-col items-center justify-center p-2 sm:p-3';
+
+        const fmtSlideDate = (ts) => {
+          if (!ts) return '';
+          const d = new Date(Number(ts));
+          if (isNaN(d.getTime())) return '';
+          return String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear();
+        };
+
         overlay.innerHTML = `
-          <div class="w-full max-w-2xl bg-[#111c33] border-2 border-[#3b5888] rounded-2xl overflow-hidden shadow-2xl">
-            <div class="flex items-center justify-between px-4 py-2.5 bg-[#0d1629] border-b border-zinc-700">
-              <div class="text-sm font-extrabold text-amber-400">${escapeHtml(title || 'Piece Photo')}</div>
-              <div class="flex items-center gap-2">
-                <a href="${dataUrl}" download="${escapeHtml((title || 'piece_photo').replace(/[^a-zA-Z0-9_-]+/g, '_'))}.jpg" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">⬇️ Save</a>
+          <div class="w-full max-w-3xl bg-[#111c33] border-2 border-amber-500/70 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[94dvh]">
+            <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 bg-[#0d1629] border-b border-zinc-700">
+              <div class="min-w-0">
+                <div id="pvActiveTitle" class="text-xs sm:text-sm font-extrabold text-amber-400 truncate">${escapeHtml(slides[curIdx].title || title || 'Piece Photo')}</div>
+                <div id="pvActiveMeta" class="text-[10px] text-zinc-400 truncate">${slides.length > 1 ? ((curIdx + 1) + ' / ' + slides.length + ' • ') : ''}${escapeHtml(slides[curIdx].name || '')}${slides[curIdx].ts ? ' • ' + fmtSlideDate(slides[curIdx].ts) : ''}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a id="pvSaveLink" href="${slides[curIdx].src}" download="${escapeHtml((slides[curIdx].title || title || 'piece_photo').replace(/[^a-zA-Z0-9_-]+/g, '_'))}.jpg" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">⬇️ Save</a>
                 <button id="closePiecePhotoViewerBtn" type="button" class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-white font-bold">✕</button>
               </div>
             </div>
-            <div class="p-3 flex items-center justify-center bg-black/50 max-h-[80dvh] overflow-auto">
-              <img src="${dataUrl}" alt="${escapeHtml(title || 'Piece Photo')}" class="max-w-full max-h-[72dvh] rounded-xl object-contain" />
+            <div class="relative flex-1 bg-black/80 flex items-center">
+              ${slides.length > 1 ? `<button id="pvPrevBtn" type="button" aria-label="Previous" class="absolute left-2 z-10 w-9 h-9 rounded-full bg-zinc-900/85 hover:bg-amber-500 hover:text-zinc-950 border border-zinc-600 text-white font-extrabold text-base shadow-lg transition">◀</button>` : ''}
+              <div id="pvScrollTrack" class="w-full flex overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar">
+                ${slides.map((s, idx) => `
+                  <div class="w-full shrink-0 snap-center flex items-center justify-center p-2 sm:p-3 min-h-[55dvh] max-h-[78dvh]">
+                    <img src="${s.src}" alt="${escapeHtml(s.title || 'Photo ' + (idx + 1))}" class="max-w-full max-h-[72dvh] rounded-xl object-contain select-none" />
+                  </div>
+                `).join('')}
+              </div>
+              ${slides.length > 1 ? `<button id="pvNextBtn" type="button" aria-label="Next" class="absolute right-2 z-10 w-9 h-9 rounded-full bg-zinc-900/85 hover:bg-amber-500 hover:text-zinc-950 border border-zinc-600 text-white font-extrabold text-base shadow-lg transition">▶</button>` : ''}
             </div>
           </div>
         `;
         overlay.classList.remove('hidden');
         overlay.classList.add('flex');
+
+        const track = document.getElementById('pvScrollTrack');
+        const titleEl = document.getElementById('pvActiveTitle');
+        const metaEl = document.getElementById('pvActiveMeta');
+        const saveEl = document.getElementById('pvSaveLink');
+
+        const updateHeader = (idx) => {
+          curIdx = Math.max(0, Math.min(slides.length - 1, idx));
+          const s = slides[curIdx];
+          if (titleEl) titleEl.textContent = s.title || title || 'Piece Photo';
+          if (metaEl) metaEl.textContent = (slides.length > 1 ? ((curIdx + 1) + ' / ' + slides.length + ' • ') : '') + (s.name || '') + (s.ts ? ' • ' + fmtSlideDate(s.ts) : '');
+          if (saveEl) {
+            saveEl.href = s.src;
+            saveEl.download = (s.title || title || 'piece_photo').replace(/[^a-zA-Z0-9_-]+/g, '_') + '.jpg';
+          }
+        };
+
+        const goTo = (idx, smooth = true) => {
+          const clamped = Math.max(0, Math.min(slides.length - 1, idx));
+          updateHeader(clamped);
+          if (track) track.scrollTo({ left: clamped * track.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+        };
+
+        if (track && curIdx > 0) {
+          requestAnimationFrame(() => {
+            track.scrollTo({ left: curIdx * track.clientWidth, behavior: 'auto' });
+          });
+        }
+        if (track) {
+          let sTimer = null;
+          track.addEventListener('scroll', () => {
+            clearTimeout(sTimer);
+            sTimer = setTimeout(() => {
+              const w = track.clientWidth || 1;
+              updateHeader(Math.round(track.scrollLeft / w));
+            }, 60);
+          });
+        }
+        const prevBtn = document.getElementById('pvPrevBtn');
+        const nextBtn = document.getElementById('pvNextBtn');
+        if (prevBtn) prevBtn.addEventListener('click', (ev) => { ev.stopPropagation(); goTo(curIdx - 1); });
+        if (nextBtn) nextBtn.addEventListener('click', (ev) => { ev.stopPropagation(); goTo(curIdx + 1); });
+
         document.getElementById('closePiecePhotoViewerBtn').addEventListener('click', () => {
           overlay.classList.add('hidden');
           overlay.classList.remove('flex');
@@ -1957,7 +2053,7 @@
           el.addEventListener('click', () => {
             const i = parseInt(el.getAttribute('data-timeline-zoom'), 10);
             const it = items[i];
-            if (it) openPiecePhotoViewer('Lot ' + (row.lotNo || '') + ' — ' + it.title, it.src);
+            if (it) openPiecePhotoViewer('Lot ' + (row.lotNo || ''), it.src, items.map(x => ({ ...x, title: 'Lot ' + (row.lotNo || '') + ' — ' + x.title })), i);
           });
         });
       }
@@ -2017,7 +2113,7 @@
           print: {}
         },
         syncConfig: {
-          firebaseUrl: 'https://addis-lot-tracking-default-rtdb.asia-southeast1.firebasedatabase.app',
+          firebaseUrl: '',
           roomCode: 'shameem-saleem-factory',
           autoSync: true,
           lastSyncedAt: null
@@ -2357,6 +2453,17 @@
         ];
       }
 
+      let selectedRowId = null;
+      function setSelectedRow(rowId) {
+        selectedRowId = rowId || null;
+        const tbody = document.getElementById('lotTableBody');
+        if (!tbody) return;
+        tbody.querySelectorAll('tr.row-selected').forEach(tr => tr.classList.remove('row-selected'));
+        if (selectedRowId) {
+          const targetTr = tbody.querySelector(`tr[data-tr-row-id="${selectedRowId}"]`);
+          if (targetTr) targetTr.classList.add('row-selected');
+        }
+      }
       const newlyAddedRowIds = new Set();
       const unlockedLotRowIds = new Set();
       function canEditRowLotNo(rowId) {
@@ -2656,7 +2763,7 @@
           if (savedSync) {
             const parsedSync = JSON.parse(savedSync);
             state.syncConfig = Object.assign(state.syncConfig, parsedSync);
-            if (!state.syncConfig.firebaseUrl) state.syncConfig.firebaseUrl = 'https://addis-lot-tracking-default-rtdb.asia-southeast1.firebasedatabase.app';
+            if (typeof state.syncConfig.firebaseUrl !== 'string') state.syncConfig.firebaseUrl = '';
           }
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
@@ -2676,6 +2783,7 @@
               }
               state.users = Array.isArray(parsed.users) ? parsed.users : [];
               state.notifications = Array.isArray(parsed.notifications) ? parsed.notifications : [];
+              _lastLocalUpdatedAt = Number(parsed.updatedAt) || 0;
               state.savedHisabs = Array.isArray(parsed.savedHisabs) ? parsed.savedHisabs : [];
         if (parsed.maalDaybook && typeof parsed.maalDaybook === 'object') state.maalDaybook = parsed.maalDaybook;
               state.alterData = (parsed.alterData && typeof parsed.alterData === 'object') ? parsed.alterData : {};
@@ -2698,12 +2806,91 @@
         seedInitialData();
       }
 
+      // IndexedDB fallback storage (hundreds of MB quota — prevents photo data loss when localStorage hits 5MB limit)
+      const IDB_NAME = 'addis_lot_tracker_idb';
+      const IDB_STORE = 'kv';
+      const IDB_STATE_KEY = 'state_v2';
+      let _idbCachePromise = null;
+      let _lastLocalUpdatedAt = 0;
+      let _idbQuotaToastShown = false;
+
+      function _openTrackerIdb() {
+        if (!window.indexedDB) return Promise.resolve(null);
+        if (_idbCachePromise) return _idbCachePromise;
+        _idbCachePromise = new Promise((resolve) => {
+          try {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+          } catch (_) {
+            resolve(null);
+          }
+        });
+        return _idbCachePromise;
+      }
+
+      function saveStateToIdb(payload) {
+        _openTrackerIdb().then(db => {
+          if (!db) return;
+          try {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).put(payload, IDB_STATE_KEY);
+          } catch (_) {}
+        });
+      }
+
+      function hydrateStateFromIdb() {
+        _openTrackerIdb().then(db => {
+          if (!db) return;
+          try {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const req = tx.objectStore(IDB_STORE).get(IDB_STATE_KEY);
+            req.onsuccess = () => {
+              const parsed = req.result;
+              if (!parsed || !Array.isArray(parsed.rows)) return;
+              const idbTs = Number(parsed.updatedAt) || 0;
+              if (idbTs > _lastLocalUpdatedAt) {
+                _lastLocalUpdatedAt = idbTs;
+                if (parsed.editPin) state.editPin = parsed.editPin === '4311' ? DEFAULT_EDIT_PIN : String(parsed.editPin);
+                if (parsed.adminPins && typeof parsed.adminPins === 'object') state.adminPins = Object.assign({ Shameem: DEFAULT_EDIT_PIN, Saleem: DEFAULT_EDIT_PIN }, parsed.adminPins);
+                if (parsed.adminPasswords && typeof parsed.adminPasswords === 'object') state.adminPasswords = Object.assign({ Shameem: '', Saleem: '' }, parsed.adminPasswords);
+                if (parsed.adminPhotos && typeof parsed.adminPhotos === 'object') state.adminPhotos = Object.assign({ Shameem: '', Saleem: '' }, parsed.adminPhotos);
+                if (Array.isArray(parsed.tables) && parsed.tables.length) state.tables = parsed.tables;
+                if (parsed.activeTable && state.tables.includes(parsed.activeTable)) state.activeTable = parsed.activeTable;
+                state.rows = parsed.rows.map(normalizeRowStages);
+                cleanupExpiredPiecePhotos(state.rows);
+                deduplicateAndSortRows();
+                state.users = Array.isArray(parsed.users) ? parsed.users : [];
+                state.notifications = Array.isArray(parsed.notifications) ? parsed.notifications : [];
+                state.savedHisabs = Array.isArray(parsed.savedHisabs) ? parsed.savedHisabs : [];
+                if (parsed.alterData && typeof parsed.alterData === 'object') state.alterData = parsed.alterData;
+                if (parsed.alterStock && typeof parsed.alterStock === 'object') state.alterStock = parsed.alterStock;
+                if (parsed.supplyData && typeof parsed.supplyData === 'object') state.supplyData = parsed.supplyData;
+                if (parsed.daybook && typeof parsed.daybook === 'object') state.daybook = parsed.daybook;
+                if (parsed.maalDaybook && typeof parsed.maalDaybook === 'object') state.maalDaybook = parsed.maalDaybook;
+                if (Array.isArray(parsed.daybookClearedBatches)) state.daybookClearedBatches = parsed.daybookClearedBatches;
+                if (Array.isArray(parsed.settledDaybookKeys)) state.settledDaybookKeys = parsed.settledDaybookKeys;
+                if (Array.isArray(parsed.pinnedLiveBalances)) state.pinnedLiveBalances = parsed.pinnedLiveBalances;
+                if (parsed.partyQrData && typeof parsed.partyQrData === 'object') state.partyQrData = parsed.partyQrData;
+                if (parsed.hisabMeta && typeof parsed.hisabMeta === 'object') state.hisabMeta = parsed.hisabMeta;
+                renderTable();
+                if (typeof widgetOpen !== 'undefined' && widgetOpen && typeof renderLiveWidget === 'function') renderLiveWidget();
+              }
+            };
+          } catch (_) {}
+        });
+      }
+
       function saveLocalState(skipBroadcast) {
         try {
           localStorage.setItem(USER_KEY, state.activeUser);
           if (activeSession) localStorage.setItem(USER_SESSION_KEY, JSON.stringify(activeSession)); else localStorage.removeItem(USER_SESSION_KEY);
           localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(state.syncConfig));
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          const payload = {
             editPin: state.editPin, adminPins: state.adminPins, adminPasswords: state.adminPasswords, adminPhotos: state.adminPhotos,
             tables: state.tables,
             activeTable: state.activeTable,
@@ -2715,7 +2902,6 @@
             alterStock: state.alterStock,
             supplyData: state.supplyData,
             daybook: state.daybook,
-          maalDaybook: state.maalDaybook,
             maalDaybook: state.maalDaybook,
             daybookClearedBatches: state.daybookClearedBatches,
             settledDaybookKeys: state.settledDaybookKeys,
@@ -2723,9 +2909,19 @@
             partyQrData: state.partyQrData,
             hisabMeta: state.hisabMeta,
             updatedAt: Date.now()
-          }));
+          };
+          _lastLocalUpdatedAt = payload.updatedAt;
+          saveStateToIdb(payload);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          } catch (quotaErr) {
+            if (!_idbQuotaToastShown && typeof showToast === 'function') {
+              _idbQuotaToastShown = true;
+              showToast('💾 Storage heavy hone se photo data safe IndexedDB me save ho raha hai!');
+            }
+          }
         } catch (e) {
-          // Ignore storage quota errors
+          // Keep app alive
         }
         if (!skipBroadcast && bc) {
           bc.postMessage({
@@ -3249,7 +3445,7 @@
             </td>`;
           }
 
-          return `<tr class="hover:bg-zinc-900/60 transition ${row.rowLocked ? 'row-fully-locked' : ''}">
+          return `<tr data-tr-row-id="${row.id}" class="hover:bg-zinc-900/60 transition ${row.rowLocked ? 'row-fully-locked' : ''} ${selectedRowId === row.id ? 'row-selected' : ''}">
             <!-- Lot no (Bold, always visible; inline edit for Admin in Edit Mode) -->
             <td class="${colClass('lotNo')} sticky-lot px-2 py-2 border-r border-zinc-800 text-center">
               ${canEditLotNo
@@ -3386,6 +3582,7 @@
           nr.masterName = rc.userName;
         }
         state.rows.push(nr);
+        selectedRowId = nr.id;
         deduplicateAndSortRows();
         saveLocalState();
         renderTable();
@@ -3531,6 +3728,7 @@
       function openPeiceModal(rowId) {
         const row = getRow(rowId);
         if (!row) return;
+        setSelectedRow(row.id);
         const rc = getRoleConfig();
         const isMasterUser = !rc.isAdmin && rc.category === 'Master';
         const isMasterLocked = isMasterUser && !!row.masterFinalSubmitted;
@@ -3732,6 +3930,7 @@
       function openMasterCellModal(rowId) {
         const row = getRow(rowId);
         if (!row) return;
+        setSelectedRow(row.id);
         openModal(`
           <div class="p-4 sm:p-5">
             <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
@@ -3809,6 +4008,7 @@
       function openJobModal(rowId, cellType, isUnlocked) {
         const row = getRow(rowId);
         if (!row) return;
+        setSelectedRow(row.id);
         const data = row[cellType];
         const titles = {
           embroidery: 'Embroidery',
@@ -4054,6 +4254,7 @@
       function openStageModal(rowId, dept, isUnlocked) {
         const row = getRow(rowId);
         if (!row) return;
+        setSelectedRow(row.id);
         normalizeRowStages(row);
         const data = row[dept];
         const titles = {
@@ -5333,7 +5534,7 @@
             amount: `<td data-hisab-amount-cell="${r.id}" class="px-2 py-2 text-right font-bold text-slate-900 border-r border-slate-200 whitespace-nowrap">₹${vals.amount.toFixed(0)}</td>`,
             action: `<td class="px-1.5 py-2 text-center no-print whitespace-nowrap" data-html2canvas-ignore="true">${currentHisab.readOnlyUser ? (type === 'fabrication' ? `<button type="button" data-req-rate-lot="${r.id}" data-curr-rate="${escapeHtml(displayRate)}" class="px-2 py-1 rounded text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950">📩 Req</button>` : '<span class="text-[10px] text-zinc-500">Read</span>') : `<div class="inline-flex items-center gap-1"><button type="button" data-edit-main-cell="${r.id}" title="Main Table Cell se Come/Gone Edit karein" class="px-1.5 py-1 rounded text-[11px] font-bold bg-sky-600 hover:bg-sky-500 text-white">✏️</button><button type="button" data-toggle-ignore="${r.id}" class="px-2 py-1 rounded text-[11px] font-bold transition ${isIgnored ? 'bg-amber-500 text-slate-950' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">${isIgnored ? 'Ignored' : 'Ignore'}</button></div>`}</td>`
           };
-          return `<tr class="border-b border-slate-200 ${isIgnored ? 'bg-slate-100 opacity-50 no-print' : ''}" ${isIgnored ? 'data-html2canvas-ignore="true"' : ''}>${cols.map(c => cellMap[c.key] || '').join('')}</tr>`;
+          return `<tr data-hisab-tr-id="${r.id}" class="border-b border-slate-200 ${isIgnored ? 'bg-slate-100 opacity-50 no-print' : ''} ${selectedRowId === r.id ? 'hisab-row-selected' : ''}" ${isIgnored ? 'data-html2canvas-ignore="true"' : ''}>${cols.map(c => cellMap[c.key] || '').join('')}</tr>`;
         }).join('');
 
         const draftRowsHtml = meta.draftRows.map((dr, dIdx) => {
@@ -5345,7 +5546,7 @@
           totalAmount += dAmt;
 
           const dMap = {
-            lotNo: `<td class="px-1.5 py-2 border-r border-slate-200"><div class="flex items-center gap-1"><input type="text" autocomplete="off" data-draft-lot-input="${dIdx}" value="${escapeHtml(dr.lotNo || '')}" placeholder="Lot" class="font-bold text-slate-900 border border-indigo-400 bg-white rounded px-1.5 py-1 text-xs w-16 focus:outline-none focus:ring-2 focus:ring-indigo-500" /><button type="button" data-draft-lot-add="${dIdx}" title="Lot Add karein" class="px-1.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold shrink-0">✓</button></div></td>`,
+            lotNo: `<td class="px-1.5 py-2 border-r border-slate-200"><input type="text" data-draft-lot-input="${dIdx}" value="${escapeHtml(dr.lotNo || '')}" placeholder="Lot" class="font-bold text-slate-900 border border-indigo-400 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" /></td>`,
             come: `<td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="number" inputmode="numeric" data-draft-field="come" data-draft-idx="${dIdx}" value="${escapeHtml(dr.come || '')}" placeholder="0" class="text-right font-semibold border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" /></td>`,
             gone: `<td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="number" inputmode="numeric" data-draft-field="gone" data-draft-idx="${dIdx}" value="${escapeHtml(dr.gone || '')}" placeholder="0" class="text-right font-semibold border border-slate-300 bg-white rounded px-1.5 py-1 text-xs focus:outline-none focus:border-indigo-500" /></td>`,
             size: `<td class="px-1.5 py-2 border-r border-slate-200 whitespace-nowrap"><input type="text" autocomplete="off" data-draft-field="size" data-draft-idx="${dIdx}" value="${escapeHtml(dr.size || '')}" placeholder="Size" class="border border-slate-300 bg-white rounded px-1.5 py-1 text-xs" /></td>`,
@@ -5758,124 +5959,126 @@
           });
         });
 
-        function commitDraftLotRow(dIdx, inpEl) {
-          const dr = meta.draftRows[dIdx];
-          const enteredLot = normalizeLotNo(inpEl ? inpEl.value : (dr?.lotNo || ''));
-          if (!dr || !enteredLot) {
-            showToast('Pehle Lot No daalein');
-            if (inpEl) inpEl.focus();
-            return;
-          }
-          const cleanName = String(name || '').trim();
-          const sufMatch = enteredLot.match(/^\d+([A-Za-z]+)$/);
-          const tKey = sufMatch ? sufMatch[1].toUpperCase() : (/^\d+$/.test(enteredLot) ? 'Main' : (state.activeTable || 'Main'));
-          const normLower = enteredLot.toLowerCase();
-          let targetRow = state.rows.find(r => (r.tableKey || 'Main') === tKey && normalizeLotNo(r.lotNo).toLowerCase() === normLower)
-                       || state.rows.find(r => normalizeLotNo(r.lotNo).toLowerCase() === normLower);
-          if (targetRow && targetRow.rowLocked) {
-            showToast('⚠️ Lot ' + enteredLot + ' Green/Locked hai! Pehle Main Table ke Lock button + PIN se unlock karein.');
-            if (inpEl) inpEl.value = '';
-            dr.lotNo = '';
-            saveLocalState();
-            return;
-          }
-          const isAlreadyPaid = targetRow && (type === 'master' ? !!targetRow.masterPaid : !!targetRow[type]?.paid);
-          if (isAlreadyPaid) {
-            showToast('⚠️ Lot ' + enteredLot + ' is department me already PAID hai! Pehle Main Table cell se Unpaid karein.');
-            return;
-          }
-          if (!targetRow) {
-            targetRow = createRow(enteredLot, tKey);
-            newlyAddedRowIds.add(targetRow.id);
-            state.rows.push(targetRow);
-            fillMissingLotsUpTo(enteredLot, targetRow.id);
-          }
-          const resolvedTable = targetRow.tableKey || tKey;
-          normalizeRowStages(targetRow);
-          const preStats = isStageDept ? getStageStats(targetRow, type) : { come: 0, gone: 0 };
-          const hadPrevComeOrGone = isStageDept && (preStats.come > 0 || preStats.gone > 0 || ((targetRow[type]?.goneEntries || []).some(g => (parseFloat(g.peice) || 0) > 0)));
-          if (type === 'master') {
-            targetRow.masterName = cleanName;
-            if (dr.peice) targetRow.peice = dr.peice;
-          } else {
-            if (!targetRow[type]) targetRow[type] = {};
-            targetRow[type].name = cleanName;
-            if (isStageDept) {
-              targetRow[type].status = 'Clear';
-              cascadePreviousStagesClear(targetRow, type);
-              if (dr.come) {
-                if (type === 'fabrication') targetRow.peice = dr.come;
-                else if (type === 'tanki') targetRow.fabrication.goneEntries[0].peice = dr.come;
-                else if (type === 'washing') targetRow.tanki.goneEntries[0].peice = dr.come;
-                else if (type === 'packing') targetRow.washing.goneEntries[0].peice = dr.come;
-              }
-              if (dr.gone) targetRow[type].goneEntries[0].peice = dr.gone;
-              if (dr.size) targetRow.size = dr.size;
-              if (dr.fabric) targetRow.fabric = dr.fabric;
-              if (dr.fabricationName) targetRow.fabrication.name = dr.fabricationName;
-              if (dr.washingName) targetRow.washing.name = dr.washingName;
-              if (dr.washingType) targetRow.washing.washingType = dr.washingType;
-              if (dr.packingName) targetRow.packing.name = dr.packingName;
-              if (dr.rate) targetRow[type].rate = dr.rate;
-              if (type === 'packing') applyJamaAutoClear(targetRow);
-            } else {
-              targetRow[type].enabled = true;
-              if (dr.peice) targetRow[type].peice = dr.peice;
-            }
-          }
-          if (!meta.entries[targetRow.id]) meta.entries[targetRow.id] = { rate: '', date: '', payment: '', ignored: false };
-          meta.entries[targetRow.id].ignored = false;
-          if (dr.rate) meta.entries[targetRow.id].rate = dr.rate;
-          targetRow.updatedBy = state.activeUser;
-          targetRow.updatedAt = Date.now();
-          meta.draftRows.splice(dIdx, 1);
-          deduplicateAndSortRows();
-          const finalRow = state.rows.find(r => (r.tableKey || 'Main') === resolvedTable && normalizeLotNo(r.lotNo).toLowerCase() === normLower) || targetRow;
-          const defaultNextField = isStageDept ? 'come' : 'peice';
-          const nextField = (pendingDraftTarget && pendingDraftTarget.idx === dIdx && pendingDraftTarget.field) ? pendingDraftTarget.field : defaultNextField;
-          pendingDraftTarget = null;
-          saveLocalState();
-          renderTable();
-          renderHisabContent();
-          setTimeout(() => {
-            let nextEl = area.querySelector(`[data-hisab-lot-field="${nextField}"][data-lot-id="${finalRow.id}"]`)
-              || area.querySelector(`[data-hisab-field="${nextField}"][data-lot-id="${finalRow.id}"]`)
-              || area.querySelector(`[data-hisab-lot-field="${defaultNextField}"][data-lot-id="${finalRow.id}"]`);
-            if (nextEl) {
-              nextEl.scrollIntoView({ block: 'center', inline: 'nearest' });
-              nextEl.focus();
-              if (typeof nextEl.select === 'function') nextEl.select();
-            }
-          }, 0);
-          showToast(hadPrevComeOrGone
-            ? ('Lot ' + enteredLot + ' Hisab me add ho gayi (pehle se Come/Gone hai — ✏️ se Main Cell edit karein)')
-            : ('✅ Lot ' + enteredLot + ' Hisab me add ho gayi' + (isStageDept ? ' (Status: Clear)' : '')));
-        }
-
         area.querySelectorAll('[data-draft-lot-input]').forEach(inp => {
-          inp.addEventListener('input', (e) => {
-            const dIdx = parseInt(e.target.getAttribute('data-draft-lot-input'), 10);
-            if (meta.draftRows[dIdx]) meta.draftRows[dIdx].lotNo = e.target.value;
-          });
           inp.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
               pendingDraftTarget = null;
-              const dIdx = parseInt(inp.getAttribute('data-draft-lot-input'), 10);
-              commitDraftLotRow(dIdx, inp);
+              inp.dispatchEvent(new Event('change'));
             }
           });
           inp.addEventListener('change', (e) => {
             const dIdx = parseInt(e.target.getAttribute('data-draft-lot-input'), 10);
-            commitDraftLotRow(dIdx, inp);
-          });
-        });
-        area.querySelectorAll('[data-draft-lot-add]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const dIdx = parseInt(btn.getAttribute('data-draft-lot-add'), 10);
-            const inp = area.querySelector(`[data-draft-lot-input="${dIdx}"]`);
+            const dr = meta.draftRows[dIdx];
+            const enteredLot = normalizeLotNo(e.target.value);
+            if (!dr || !enteredLot) return;
+            const sufMatch = enteredLot.match(/^\d+([A-Za-z]+)$/);
+            const tKey = sufMatch ? sufMatch[1].toUpperCase() : (/^\d+$/.test(enteredLot) ? 'Main' : (state.activeTable || 'Main'));
+            const normLower = enteredLot.toLowerCase();
+            let targetRow = state.rows.find(r => (r.tableKey || 'Main') === tKey && normalizeLotNo(r.lotNo).toLowerCase() === normLower)
+                         || state.rows.find(r => normalizeLotNo(r.lotNo).toLowerCase() === normLower);
+            if (targetRow) {
+              if (targetRow.rowLocked) {
+                const msg = '⚠️ Lot ' + enteredLot + ' Green/Locked hai! Pehle Main Table ke Lock button + PIN se unlock karein.';
+                showToast(msg);
+                alert(msg);
+                e.target.value = '';
+                dr.lotNo = '';
+                saveLocalState();
+                return;
+              }
+              const existingName = String(type === 'master' ? (targetRow.masterName || '') : (targetRow[type]?.name || '')).trim();
+              const curName = String(name || '').trim();
+              if (existingName && existingName.toLowerCase() !== curName.toLowerCase()) {
+                const deptLabel = (DEPT_CONFIG[type]?.label || type);
+                const msg = '⚠️ Lot ' + enteredLot + ' me ' + deptLabel + ' ke liye pehle se "' + existingName + '" ka naam entered hai! Is Hisab (' + curName + ') me add nahi ho sakti.';
+                showToast(msg);
+                alert(msg);
+                e.target.value = '';
+                dr.lotNo = '';
+                saveLocalState();
+                return;
+              }
+              const isAlreadyPaid = (type === 'master' ? !!targetRow.masterPaid : !!targetRow[type]?.paid);
+              if (isAlreadyPaid) {
+                const deptLabel = (DEPT_CONFIG[type]?.label || type);
+                const msg = '⚠️ Lot ' + enteredLot + ' (' + deptLabel + ') pehle se PAID hai! Is Hisab me add nahi ho sakti.';
+                showToast(msg);
+                alert(msg);
+                e.target.value = '';
+                dr.lotNo = '';
+                saveLocalState();
+                return;
+              }
+            }
+            if (!targetRow) {
+              targetRow = createRow(enteredLot, tKey);
+              newlyAddedRowIds.add(targetRow.id);
+              state.rows.push(targetRow);
+              fillMissingLotsUpTo(enteredLot, targetRow.id);
+            }
+            const resolvedTable = targetRow.tableKey || tKey;
+            normalizeRowStages(targetRow);
+            const preStats = isStageDept ? getStageStats(targetRow, type) : { come: 0, gone: 0 };
+            const hadPrevComeOrGone = isStageDept && (preStats.come > 0 || preStats.gone > 0 || ((targetRow[type]?.goneEntries || []).some(g => (parseFloat(g.peice) || 0) > 0)));
+            if (type === 'master') {
+              targetRow.masterName = String(name || '').trim();
+              if (dr.peice) targetRow.peice = dr.peice;
+            } else {
+              if (!targetRow[type]) targetRow[type] = {};
+              targetRow[type].name = String(name || '').trim();
+              if (isStageDept) {
+                targetRow[type].status = 'Clear';
+                cascadePreviousStagesClear(targetRow, type);
+                if (dr.come) {
+                  if (type === 'fabrication') targetRow.peice = dr.come;
+                  else if (type === 'tanki') targetRow.fabrication.goneEntries[0].peice = dr.come;
+                  else if (type === 'washing') targetRow.tanki.goneEntries[0].peice = dr.come;
+                  else if (type === 'packing') targetRow.washing.goneEntries[0].peice = dr.come;
+                }
+                if (dr.gone) targetRow[type].goneEntries[0].peice = dr.gone;
+                if (dr.size) targetRow.size = dr.size;
+                if (dr.fabric) targetRow.fabric = dr.fabric;
+                if (dr.fabricationName) targetRow.fabrication.name = dr.fabricationName;
+                if (dr.washingName) targetRow.washing.name = dr.washingName;
+                if (dr.washingType) targetRow.washing.washingType = dr.washingType;
+                if (dr.packingName) targetRow.packing.name = dr.packingName;
+                if (dr.rate) targetRow[type].rate = dr.rate;
+                if (type === 'packing') applyJamaAutoClear(targetRow);
+              } else {
+                targetRow[type].enabled = true;
+                if (dr.peice) targetRow[type].peice = dr.peice;
+              }
+            }
+            if (!meta.entries[targetRow.id]) meta.entries[targetRow.id] = { rate: '', date: '', payment: '', ignored: false };
+            meta.entries[targetRow.id].ignored = false;
+            if (dr.rate) meta.entries[targetRow.id].rate = dr.rate;
+            else if (!meta.entries[targetRow.id].rate && targetRow[type]?.rate) meta.entries[targetRow.id].rate = targetRow[type].rate;
+            targetRow.updatedBy = state.activeUser;
+            targetRow.updatedAt = Date.now();
+            meta.draftRows.splice(dIdx, 1);
+            deduplicateAndSortRows();
+            const finalRow = state.rows.find(r => (r.tableKey || 'Main') === resolvedTable && normalizeLotNo(r.lotNo).toLowerCase() === normLower) || targetRow;
+            selectedRowId = finalRow.id;
+            const defaultNextField = isStageDept ? 'come' : 'peice';
+            const nextField = (pendingDraftTarget && pendingDraftTarget.idx === dIdx && pendingDraftTarget.field) ? pendingDraftTarget.field : defaultNextField;
             pendingDraftTarget = null;
-            commitDraftLotRow(dIdx, inp);
+            saveLocalState();
+            renderTable();
+            renderHisabContent();
+            setTimeout(() => {
+              let nextEl = area.querySelector(`[data-hisab-lot-field="${nextField}"][data-lot-id="${finalRow.id}"]`)
+                || area.querySelector(`[data-hisab-field="${nextField}"][data-lot-id="${finalRow.id}"]`)
+                || area.querySelector(`[data-hisab-lot-field="${defaultNextField}"][data-lot-id="${finalRow.id}"]`);
+              if (nextEl) {
+                nextEl.scrollIntoView({ block: 'center', inline: 'nearest' });
+                nextEl.focus();
+                if (typeof nextEl.select === 'function') nextEl.select();
+              }
+            }, 0);
+            showToast(hadPrevComeOrGone
+              ? ('Lot ' + enteredLot + ' me pehle se Come/Gone entry hai — ✏️ se Main Cell edit karein')
+              : ('Lot ' + enteredLot + ' Hisab me add ho gayi' + (isStageDept ? ' (Status: Clear)' : '')));
           });
         });
 
@@ -5906,6 +6109,19 @@
             });
           });
         });
+        if (!area._rowHlBound) {
+          area._rowHlBound = true;
+          const hlHisabTr = (e) => {
+            const tr = e.target.closest && e.target.closest('tr[data-hisab-tr-id]');
+            if (!tr) return;
+            const rid = tr.getAttribute('data-hisab-tr-id');
+            setSelectedRow(rid);
+            area.querySelectorAll('tr.hisab-row-selected').forEach(x => x.classList.remove('hisab-row-selected'));
+            tr.classList.add('hisab-row-selected');
+          };
+          area.addEventListener('focusin', hlHisabTr);
+          area.addEventListener('click', hlHisabTr);
+        }
         area.querySelectorAll('[data-hisab-lot-field]').forEach(inp => {
           inp.addEventListener('input', (e) => {
             const lotId = e.target.getAttribute('data-lot-id');
@@ -11737,7 +11953,13 @@
         }
       });
 
+      document.getElementById('lotTableBody').addEventListener('focusin', (e) => {
+        const tr = e.target.closest('tr[data-tr-row-id]');
+        if (tr) setSelectedRow(tr.getAttribute('data-tr-row-id'));
+      });
       document.getElementById('lotTableBody').addEventListener('click', (e) => {
+        const clickedTr = e.target.closest('tr[data-tr-row-id]');
+        if (clickedTr) setSelectedRow(clickedTr.getAttribute('data-tr-row-id'));
         const unlockEl = e.target.closest('[data-unlock-lot-id]');
         if (unlockEl && getRoleConfig().isAdmin) {
           e.stopPropagation();
@@ -11924,6 +12146,7 @@
         row.updatedAt = Date.now();
         normalizeRowStages(row);
         deduplicateAndSortRows();
+        setSelectedRow(row.id);
         return { ok: true, row };
       }
 
@@ -12658,6 +12881,7 @@
 
       applySavedToolbarLayout();
       loadLocalState();
+      hydrateStateFromIdb();
       applyTableZoom();
       checkAuthGate();
       startSyncPolling();
