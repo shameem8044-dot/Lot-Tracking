@@ -321,6 +321,36 @@
       background: #fbbf24;
       width: 3px;
     }
+    .ucol-resizer {
+      position: absolute;
+      top: 0;
+      right: -3px;
+      width: 12px;
+      height: 100%;
+      cursor: col-resize;
+      z-index: 25;
+      touch-action: none;
+      user-select: none;
+    }
+    .ucol-resizer::after {
+      content: '';
+      position: absolute;
+      top: 18%;
+      bottom: 18%;
+      left: 5px;
+      width: 2px;
+      border-radius: 2px;
+      background: rgba(251, 191, 36, 0.55);
+      transition: background 0.15s, width 0.15s;
+    }
+    .ucol-resizer:hover::after,
+    .ucol-resizer.resizing::after {
+      background: #fbbf24;
+      width: 3px;
+    }
+    @media print {
+      .ucol-resizer { display: none !important; }
+    }
 
   
     /* Modern Pill-Cell Hisab Table Style (matching Khata Ledger UI) */
@@ -1199,6 +1229,7 @@
           <button id="zoomResetBtn" type="button" title="Reset Zoom" class="px-2 py-0.5 border-x border-zinc-700 hover:bg-zinc-700 text-amber-300 min-w-[42px] text-center transition">100%</button>
           <button id="zoomInBtn" type="button" title="Zoom In" class="px-2.5 py-0.5 hover:bg-zinc-700 text-zinc-200 transition">+</button>
         </div>
+        <button id="mainTableColsBtn" type="button" title="Main Table Column Resize / Rearrange" class="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-amber-500/50 text-amber-300 font-bold text-[11px] shrink-0 whitespace-nowrap transition">⇄ Cols</button>
       </div>
       <div id="topRow3" class="flex items-center gap-1.5 shrink-0 flex-nowrap">
         <button id="liveWidgetBtn" type="button" class="px-2.5 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow shrink-0 whitespace-nowrap transition">
@@ -10722,7 +10753,7 @@
         });
 
         // Now safely remove .no-print / ignored elements & column resizers
-        clone.querySelectorAll('.no-print, [data-html2canvas-ignore="true"], .hisab-col-resizer').forEach(el => el.remove());
+        clone.querySelectorAll('.no-print, [data-html2canvas-ignore="true"], .hisab-col-resizer, .ucol-resizer').forEach(el => el.remove());
 
         // Expand horizontal scroll wrappers so every column is 100% visible
         clone.querySelectorAll('.overflow-x-auto').forEach(el => {
@@ -12885,6 +12916,360 @@
       applyTableZoom();
       checkAuthGate();
       startSyncPolling();
+
+      // ================================================================
+      // Universal Table Column Resize & Rearrange Engine (ALL tables)
+      // ================================================================
+      const UCOL_STORAGE_KEY = 'lot_tracker_v2_universal_table_cfg';
+      let _ucolCfg = {};
+      try {
+        const rawU = localStorage.getItem(UCOL_STORAGE_KEY);
+        if (rawU) _ucolCfg = JSON.parse(rawU) || {};
+      } catch (_) {}
+
+      function _saveUcolCfg() {
+        try { localStorage.setItem(UCOL_STORAGE_KEY, JSON.stringify(_ucolCfg)); } catch (_) {}
+      }
+
+      function _getTableUcolKey(table) {
+        if (!table) return '';
+        if (table.id) return 'id:' + table.id;
+        const theadRow = table.querySelector('thead tr');
+        if (!theadRow) return '';
+        const labels = Array.from(theadRow.children).map(th => {
+          const clone = th.cloneNode(true);
+          clone.querySelectorAll('.hisab-col-resizer, .ucol-resizer').forEach(el => el.remove());
+          return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+        });
+        if (!labels.length) return '';
+        return 'hdr:' + labels.slice().sort().join('|').slice(0, 120);
+      }
+
+      function _getThLabel(th) {
+        const clone = th.cloneNode(true);
+        clone.querySelectorAll('.hisab-col-resizer, .ucol-resizer').forEach(el => el.remove());
+        return (clone.textContent || '').replace(/\s+/g, ' ').trim() || 'Col';
+      }
+
+      function _tagInitialColIndexes(table) {
+        const theadRow = table.querySelector('thead tr');
+        if (!theadRow) return 0;
+        const ths = Array.from(theadRow.children);
+        if (ths.some(th => th.hasAttribute('colspan') && parseInt(th.getAttribute('colspan'), 10) > 1)) return 0;
+        if (!table._ucolTagged) {
+          table._ucolTagged = true;
+          ths.forEach((th, i) => {
+            if (!th.hasAttribute('data-ucol-idx')) th.setAttribute('data-ucol-idx', String(i));
+          });
+          table.querySelectorAll('tbody tr, tfoot tr').forEach(tr => {
+            if (tr.children.length === ths.length) {
+              Array.from(tr.children).forEach((td, i) => {
+                if (!td.hasAttribute('data-ucol-idx')) td.setAttribute('data-ucol-idx', String(i));
+              });
+            }
+          });
+        }
+        // Also tag any newly rendered body rows matching column count
+        table.querySelectorAll('tbody tr, tfoot tr').forEach(tr => {
+          if (tr.children.length === ths.length) {
+            const anyMissing = Array.from(tr.children).some(td => !td.hasAttribute('data-ucol-idx'));
+            if (anyMissing) {
+              Array.from(tr.children).forEach((td, i) => td.setAttribute('data-ucol-idx', String(i)));
+            }
+          }
+        });
+        return ths.length;
+      }
+
+      function _applyOrderToRow(tr, order) {
+        const cells = Array.from(tr.children);
+        if (cells.length !== order.length) return;
+        const map = new Map();
+        cells.forEach(c => map.set(parseInt(c.getAttribute('data-ucol-idx'), 10), c));
+        if (map.size !== order.length) return;
+        const curOrder = cells.map(c => parseInt(c.getAttribute('data-ucol-idx'), 10));
+        if (curOrder.every((v, i) => v === order[i])) return;
+        order.forEach(origIdx => {
+          const el = map.get(origIdx);
+          if (el) tr.appendChild(el);
+        });
+      }
+
+      function applyUniversalTableConfig(table) {
+        if (!table || !table.querySelector) return;
+        const count = _tagInitialColIndexes(table);
+        if (count < 2) return;
+        const key = _getTableUcolKey(table);
+        if (!key) return;
+        const cfg = _ucolCfg[key];
+        const theadRow = table.querySelector('thead tr');
+        if (!theadRow) return;
+
+        if (cfg && Array.isArray(cfg.order) && cfg.order.length === count) {
+          _applyOrderToRow(theadRow, cfg.order);
+          table.querySelectorAll('tbody tr, tfoot tr').forEach(tr => _applyOrderToRow(tr, cfg.order));
+        }
+
+        if (cfg && cfg.widths && typeof cfg.widths === 'object') {
+          Array.from(theadRow.children).forEach(th => {
+            const origIdx = th.getAttribute('data-ucol-idx');
+            const w = Number(cfg.widths[origIdx]);
+            if (w >= 40) {
+              th.style.width = w + 'px';
+              th.style.minWidth = w + 'px';
+              th.style.maxWidth = w + 'px';
+            }
+          });
+        }
+      }
+
+      function openUniversalColManager(table) {
+        if (!table) return;
+        const count = _tagInitialColIndexes(table);
+        if (count < 2) { showToast('Is table me resize/rearrange ke liye kam se kam 2 columns chahiye'); return; }
+        const key = _getTableUcolKey(table);
+        const theadRow = table.querySelector('thead tr');
+        const curThs = Array.from(theadRow.children);
+
+        if (!_ucolCfg[key]) _ucolCfg[key] = { order: curThs.map(th => parseInt(th.getAttribute('data-ucol-idx'), 10)), widths: {} };
+        const workingOrder = curThs.map(th => parseInt(th.getAttribute('data-ucol-idx'), 10));
+        const workingWidths = Object.assign({}, _ucolCfg[key].widths || {});
+        const labelMap = {};
+        curThs.forEach(th => {
+          const id = parseInt(th.getAttribute('data-ucol-idx'), 10);
+          labelMap[id] = _getThLabel(th);
+          if (!workingWidths[id]) workingWidths[id] = Math.max(48, Math.round(th.getBoundingClientRect().width || 80));
+        });
+
+        let overlay = document.getElementById('universalColMgrOverlay');
+        if (!overlay) {
+          overlay = document.createElement('div');
+          overlay.id = 'universalColMgrOverlay';
+          overlay.className = 'fixed inset-0 z-[115] bg-black/80 flex items-center justify-center p-3';
+          document.body.appendChild(overlay);
+        }
+
+        const renderMgr = () => {
+          overlay.innerHTML = `
+            <div class="w-full max-w-md bg-[#111c33] border-2 border-amber-500/70 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88dvh]">
+              <div class="flex items-center justify-between px-4 py-2.5 bg-[#0d1629] border-b border-zinc-700">
+                <div>
+                  <div class="text-sm font-extrabold text-amber-400">⇄ Column Resize &amp; Rearrange</div>
+                  <div class="text-[10px] text-zinc-400">Order change karein ya column width (px) set karein</div>
+                </div>
+                <button id="ucolCloseBtn" type="button" class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-white font-bold">✕</button>
+              </div>
+              <div class="p-3 overflow-y-auto space-y-2 flex-1">
+                ${workingOrder.map((origId, pos) => `
+                  <div class="flex items-center justify-between gap-2 bg-[#0b1222] border border-zinc-700 rounded-xl px-2.5 py-2">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="text-[10px] font-bold text-zinc-500 w-4">${pos + 1}.</span>
+                      <span class="text-xs font-extrabold text-white truncate">${escapeHtml(labelMap[origId] || ('Col ' + (origId + 1)))}</span>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" data-ucol-wdec="${origId}" class="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold">−</button>
+                      <input type="number" min="40" max="500" data-ucol-winp="${origId}" value="${workingWidths[origId]}" class="w-12 text-center bg-zinc-900 border border-zinc-600 rounded px-1 py-0.5 text-[11px] font-bold text-amber-300" />
+                      <button type="button" data-ucol-winc="${origId}" class="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold">+</button>
+                      <button type="button" data-ucol-up="${pos}" ${pos === 0 ? 'disabled' : ''} class="w-6 h-6 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-30 text-white text-[10px] font-bold">▲</button>
+                      <button type="button" data-ucol-dn="${pos}" ${pos === workingOrder.length - 1 ? 'disabled' : ''} class="w-6 h-6 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-30 text-white text-[10px] font-bold">▼</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="flex items-center justify-between gap-2 px-4 py-2.5 bg-[#0d1629] border-t border-zinc-700">
+                <button id="ucolResetBtn" type="button" class="px-3 py-1.5 rounded-lg bg-rose-900/80 hover:bg-rose-800 text-rose-200 text-xs font-bold">↺ Reset</button>
+                <div class="flex items-center gap-2">
+                  <button id="ucolCancelBtn" type="button" class="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 text-xs font-bold">Cancel</button>
+                  <button id="ucolSaveBtn" type="button" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold">✓ Apply</button>
+                </div>
+              </div>
+            </div>
+          `;
+          overlay.classList.remove('hidden');
+          overlay.classList.add('flex');
+
+          const close = () => { overlay.classList.add('hidden'); overlay.classList.remove('flex'); };
+          document.getElementById('ucolCloseBtn').addEventListener('click', close);
+          document.getElementById('ucolCancelBtn').addEventListener('click', close);
+          overlay.onclick = (ev) => { if (ev.target === overlay) close(); };
+
+          overlay.querySelectorAll('[data-ucol-up]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const p = parseInt(btn.getAttribute('data-ucol-up'), 10);
+              if (p > 0) { const t = workingOrder[p - 1]; workingOrder[p - 1] = workingOrder[p]; workingOrder[p] = t; renderMgr(); }
+            });
+          });
+          overlay.querySelectorAll('[data-ucol-dn]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const p = parseInt(btn.getAttribute('data-ucol-dn'), 10);
+              if (p < workingOrder.length - 1) { const t = workingOrder[p + 1]; workingOrder[p + 1] = workingOrder[p]; workingOrder[p] = t; renderMgr(); }
+            });
+          });
+          overlay.querySelectorAll('[data-ucol-wdec]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const id = btn.getAttribute('data-ucol-wdec');
+              workingWidths[id] = Math.max(40, (Number(workingWidths[id]) || 80) - 10);
+              renderMgr();
+            });
+          });
+          overlay.querySelectorAll('[data-ucol-winc]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const id = btn.getAttribute('data-ucol-winc');
+              workingWidths[id] = Math.min(500, (Number(workingWidths[id]) || 80) + 10);
+              renderMgr();
+            });
+          });
+          overlay.querySelectorAll('[data-ucol-winp]').forEach(inp => {
+            inp.addEventListener('input', () => {
+              const id = inp.getAttribute('data-ucol-winp');
+              const v = parseInt(inp.value, 10);
+              if (v >= 40 && v <= 500) workingWidths[id] = v;
+            });
+          });
+          document.getElementById('ucolResetBtn').addEventListener('click', () => {
+            delete _ucolCfg[key];
+            _saveUcolCfg();
+            const defOrder = [];
+            for (let i = 0; i < count; i++) defOrder.push(i);
+            _applyOrderToRow(theadRow, defOrder);
+            table.querySelectorAll('tbody tr, tfoot tr').forEach(tr => _applyOrderToRow(tr, defOrder));
+            Array.from(theadRow.children).forEach(th => {
+              th.style.width = '';
+              th.style.minWidth = '';
+              th.style.maxWidth = '';
+            });
+            close();
+            showToast('↺ Columns default order & size par reset ho gaye!');
+          });
+          document.getElementById('ucolSaveBtn').addEventListener('click', () => {
+            _ucolCfg[key] = { order: workingOrder.slice(), widths: Object.assign({}, workingWidths) };
+            _saveUcolCfg();
+            applyUniversalTableConfig(table);
+            close();
+            showToast('✓ Column order & width save ho gaye!');
+          });
+        };
+        renderMgr();
+      }
+
+      function enhanceTableWithUniversalCols(table) {
+        if (!table || table.nodeName !== 'TABLE') return;
+        const theadRow = table.querySelector('thead tr');
+        if (!theadRow) return;
+        const ths = Array.from(theadRow.children);
+        if (ths.length < 2) return;
+        if (ths.some(th => th.hasAttribute('colspan') && parseInt(th.getAttribute('colspan'), 10) > 1)) return;
+
+        applyUniversalTableConfig(table);
+
+        ths.forEach(th => {
+          // Ensure position context for resize handle
+          if (getComputedStyle(th).position === 'static') {
+            th.style.position = 'relative';
+          }
+          // Attach drag-to-resize handle if not already present (skip if existing hisab-col-resizer already exists)
+          if (!th.querySelector('.hisab-col-resizer') && !th.querySelector('.ucol-resizer')) {
+            const handle = document.createElement('div');
+            handle.className = 'ucol-resizer no-print';
+            handle.setAttribute('data-html2canvas-ignore', 'true');
+            handle.title = 'Drag karke column width badlein';
+            th.appendChild(handle);
+
+            let startX = 0, startW = 0, resizing = false;
+            const onMove = (ev) => {
+              if (!resizing) return;
+              const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+              const nw = Math.max(42, Math.min(520, Math.round(startW + (cx - startX))));
+              th.style.width = nw + 'px';
+              th.style.minWidth = nw + 'px';
+              th.style.maxWidth = nw + 'px';
+            };
+            const onUp = () => {
+              if (!resizing) return;
+              resizing = false;
+              handle.classList.remove('resizing');
+              document.removeEventListener('mousemove', onMove);
+              document.removeEventListener('mouseup', onUp);
+              document.removeEventListener('touchmove', onMove);
+              document.removeEventListener('touchend', onUp);
+              const key = _getTableUcolKey(table);
+              const origIdx = th.getAttribute('data-ucol-idx');
+              const finalW = Math.max(42, Math.round(th.getBoundingClientRect().width || startW));
+              if (key && origIdx !== null) {
+                if (!_ucolCfg[key]) {
+                  _ucolCfg[key] = {
+                    order: Array.from(theadRow.children).map(x => parseInt(x.getAttribute('data-ucol-idx'), 10)),
+                    widths: {}
+                  };
+                }
+                _ucolCfg[key].widths[origIdx] = finalW;
+                _saveUcolCfg();
+              }
+            };
+            const onDown = (ev) => {
+              ev.stopPropagation();
+              ev.preventDefault();
+              resizing = true;
+              startX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+              startW = th.getBoundingClientRect().width || 80;
+              handle.classList.add('resizing');
+              document.addEventListener('mousemove', onMove);
+              document.addEventListener('mouseup', onUp);
+              document.addEventListener('touchmove', onMove, { passive: false });
+              document.addEventListener('touchend', onUp);
+            };
+            handle.addEventListener('mousedown', onDown);
+            handle.addEventListener('touchstart', onDown, { passive: false });
+          }
+
+          // Long-press (380ms) or double-click on ANY header cell opens Column Rearrange & Resize modal
+          if (!th._ucolLpBound) {
+            th._ucolLpBound = true;
+            let lpTimer = null;
+            let sx = 0, sy = 0;
+            th.addEventListener('dblclick', (ev) => {
+              if (ev.target.closest('.ucol-resizer, .hisab-col-resizer')) return;
+              openUniversalColManager(table);
+            });
+            th.addEventListener('pointerdown', (ev) => {
+              if (ev.target.closest('.ucol-resizer, .hisab-col-resizer, button, input, select')) return;
+              sx = ev.clientX; sy = ev.clientY;
+              lpTimer = setTimeout(() => {
+                openUniversalColManager(table);
+              }, 380);
+            });
+            th.addEventListener('pointermove', (ev) => {
+              if (lpTimer && (Math.abs(ev.clientX - sx) > 8 || Math.abs(ev.clientY - sy) > 8)) {
+                clearTimeout(lpTimer); lpTimer = null;
+              }
+            });
+            ['pointerup', 'pointercancel', 'pointerleave'].forEach(evt => {
+              th.addEventListener(evt, () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } });
+            });
+          }
+        });
+      }
+
+      function enhanceAllTablesUniversal() {
+        document.querySelectorAll('table').forEach(enhanceTableWithUniversalCols);
+      }
+
+      const mainColsBtn = document.getElementById('mainTableColsBtn');
+      if (mainColsBtn) {
+        mainColsBtn.addEventListener('click', () => {
+          openUniversalColManager(document.getElementById('mainTableElement'));
+        });
+      }
+
+      // Auto-attach to all existing & dynamically rendered tables
+      let _ucolObsTimer = null;
+      const _ucolObserver = new MutationObserver(() => {
+        clearTimeout(_ucolObsTimer);
+        _ucolObsTimer = setTimeout(enhanceAllTablesUniversal, 90);
+      });
+      _ucolObserver.observe(document.body, { childList: true, subtree: true });
+      setTimeout(enhanceAllTablesUniversal, 150);
+
     })();
   </script>
 
