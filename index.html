@@ -2145,6 +2145,11 @@
         },
         syncConfig: {
           firebaseUrl: '',
+          firebaseApiKey: '',
+          firebaseEmail: '',
+          firebaseIdToken: '',
+          firebaseRefreshToken: '',
+          firebaseTokenExpiry: 0,
           roomCode: 'shameem-saleem-factory',
           autoSync: true,
           lastSyncedAt: null
@@ -2989,7 +2994,69 @@
         const base = (state.syncConfig.firebaseUrl || '').trim().replace(/^https?:/i, m => m.toLowerCase()).replace(/\/+$/, '');
         const room = (state.syncConfig.roomCode || 'default-room').trim().replace(/[^a-zA-Z0-9_-]/g, '');
         if (!base) return null;
-        return base + '/lot_tracker/' + room + '.json';
+        const tok = (state.syncConfig.firebaseIdToken || '').trim();
+        const authQs = tok ? ('?auth=' + encodeURIComponent(tok)) : '';
+        return base + '/lot_tracker/' + room + '.json' + authQs;
+      }
+
+      function getFirebaseChildEndpoint(childPath) {
+        const base = (state.syncConfig.firebaseUrl || '').trim().replace(/^https?:/i, m => m.toLowerCase()).replace(/\/+$/, '');
+        const room = (state.syncConfig.roomCode || 'default-room').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!base) return null;
+        const tok = (state.syncConfig.firebaseIdToken || '').trim();
+        const authQs = tok ? ('?auth=' + encodeURIComponent(tok)) : '';
+        return base + '/lot_tracker/' + room + '/' + childPath + '.json' + authQs;
+      }
+
+      async function firebaseAuthSignIn(apiKey, email, password) {
+        const res = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(apiKey), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password, returnSecureToken: true })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.idToken) {
+          throw new Error(data?.error?.message || ('Auth failed (' + res.status + ')'));
+        }
+        state.syncConfig.firebaseApiKey = apiKey;
+        state.syncConfig.firebaseEmail = data.email || email;
+        state.syncConfig.firebaseIdToken = data.idToken;
+        state.syncConfig.firebaseRefreshToken = data.refreshToken || '';
+        state.syncConfig.firebaseTokenExpiry = Date.now() + (Number(data.expiresIn || 3600) * 1000);
+        try { localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(state.syncConfig)); } catch (_) {}
+        return data;
+      }
+
+      async function ensureFreshFirebaseToken() {
+        const key = (state.syncConfig.firebaseApiKey || '').trim();
+        const rTok = (state.syncConfig.firebaseRefreshToken || '').trim();
+        if (!key || !rTok) return false;
+        if (state.syncConfig.firebaseIdToken && Date.now() < (Number(state.syncConfig.firebaseTokenExpiry) - 60000)) {
+          return true;
+        }
+        try {
+          const res = await fetch('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(key), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(rTok)
+          });
+          const data = await res.json();
+          if (res.ok && data.id_token) {
+            state.syncConfig.firebaseIdToken = data.id_token;
+            state.syncConfig.firebaseRefreshToken = data.refresh_token || rTok;
+            state.syncConfig.firebaseTokenExpiry = Date.now() + (Number(data.expires_in || 3600) * 1000);
+            try { localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(state.syncConfig)); } catch (_) {}
+            return true;
+          }
+        } catch (_) {}
+        return false;
+      }
+
+      function firebaseAuthSignOut() {
+        state.syncConfig.firebaseIdToken = '';
+        state.syncConfig.firebaseRefreshToken = '';
+        state.syncConfig.firebaseTokenExpiry = 0;
+        try { localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(state.syncConfig)); } catch (_) {}
       }
 
       function scheduleCloudPush() {
@@ -3002,8 +3069,10 @@
         clearTimeout(syncTimer);
         syncTimer = setTimeout(async () => {
           try {
+            await ensureFreshFirebaseToken();
+            const pushUrl = getFirebaseEndpoint() || url;
             const pushTs = Date.now();
-            const res = await fetch(url, {
+            const res = await fetch(pushUrl, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -3039,7 +3108,7 @@
               lastPushFailed = true;
               updateSyncBadge('error', 'Sync Error ' + res.status);
               if (res.status === 401 || res.status === 403) {
-                showToast('Firebase Permission Denied (' + res.status + ')! Firebase Rules me read/write true karein.');
+                showToast('Firebase Auth Required (' + res.status + ')! Settings → Firebase Auth me Sign In karein.');
               }
             }
           } catch (err) {
@@ -3053,12 +3122,24 @@
       async function pullFromCloud(silent) {
         const url = getFirebaseEndpoint();
         if (!url) return;
-        if (silent && isPushPending) return;
+        if (silent && (isPushPending || document.hidden)) return;
         try {
-          const res = await fetch(url);
+          await ensureFreshFirebaseToken();
+          // Bandwidth saver: on silent polls, check ONLY updatedAt.json (~13 bytes) before pulling the full DB (~5MB)
+          if (silent && lastCloudUpdatedAt) {
+            const tsUrl = getFirebaseChildEndpoint('updatedAt');
+            if (tsUrl) {
+              const tsRes = await fetch(tsUrl);
+              if (!tsRes.ok) return;
+              const remoteTs = await tsRes.json();
+              if (remoteTs && Number(remoteTs) === Number(lastCloudUpdatedAt)) return;
+            }
+          }
+          const fullUrl = getFirebaseEndpoint() || url;
+          const res = await fetch(fullUrl);
           if (!res.ok) {
             if (!silent && (res.status === 401 || res.status === 403)) {
-              showToast('Firebase Permission Denied (' + res.status + ')! Rules check karein.');
+              showToast('Firebase Auth Required (' + res.status + ')! Settings → Firebase Auth me Sign In karein.');
             }
             return;
           }
@@ -3196,9 +3277,14 @@
         }
         if (getFirebaseEndpoint() && state.syncConfig.autoSync) {
           pullFromCloud(true);
-          pollTimer = setInterval(() => pullFromCloud(true), 4000);
+          pollTimer = setInterval(() => pullFromCloud(true), 10000);
         }
       }
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && getFirebaseEndpoint() && state.syncConfig.autoSync) {
+          pullFromCloud(true);
+        }
+      });
 
       if (bc) {
         bc.onmessage = (ev) => {
@@ -7685,6 +7771,16 @@
           renderKeypad();
           if (kpTargetParty === null) renderTopPayBoxes();
         }
+        const SD_PARTY_ORDER_KEY = 'lot_tracker_v2_daybook_party_order';
+        function getSdPartyOrder() {
+          try {
+            const arr = JSON.parse(localStorage.getItem(SD_PARTY_ORDER_KEY) || '[]');
+            return Array.isArray(arr) ? arr : [];
+          } catch (_) { return []; }
+        }
+        function saveSdPartyOrder(arr) {
+          try { localStorage.setItem(SD_PARTY_ORDER_KEY, JSON.stringify(arr)); } catch (_) {}
+        }
         function renderDaybookView() {
           const entries = ensureDay(curDate);
           let dayTotal = 0;
@@ -7700,6 +7796,16 @@
             groups[nm].items.push(item);
             if (!item.cleared) groups[nm].allCleared = false;
           });
+          // Apply saved custom party name order
+          const savedOrder = getSdPartyOrder();
+          order.sort((a, b) => {
+            const ia = savedOrder.indexOf(a);
+            const ib = savedOrder.indexOf(b);
+            if (ia === -1 && ib === -1) return 0;
+            if (ia === -1) return 1;
+            if (ib === -1) return -1;
+            return ia - ib;
+          });
           if (activeView === 'daybook') {
             summaryLabel.textContent = curDate === todayISO() ? "Today's Total Payment" : `Total Payment (${formatDateDMY(curDate)})`;
             summaryTotal.textContent = formatINR(dayTotal);
@@ -7709,7 +7815,7 @@
             daybookList.innerHTML = `<div class="text-center py-7 text-zinc-400 text-xs bg-[#262934] border border-dashed border-[#383d4d] rounded-2xl">No payments for ${escapeHtml(formatDateDMY(curDate))}. Party Name aur Payment daalein.</div>`;
             return;
           }
-          order.forEach(nm => {
+          order.forEach((nm, pIdx) => {
             const g = groups[nm];
             const isExp = !!expandedDaybook[nm];
             const card = document.createElement('div');
@@ -7717,6 +7823,10 @@
             if (g.allCleared) card.style.borderColor = 'var(--sd-green-border)';
             card.innerHTML = `
               <div class="sd-party-row" style="${g.allCleared ? 'background:var(--sd-green-bg);' : ''}">
+                <div class="flex flex-col gap-0.5 mr-1 shrink-0">
+                  <button type="button" data-sd-move-up="${pIdx}" ${pIdx === 0 ? 'disabled' : ''} title="Upar move karein" class="w-6 h-5 rounded bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-25 text-zinc-200 text-[9px] font-black leading-none flex items-center justify-center border border-zinc-700">▲</button>
+                  <button type="button" data-sd-move-dn="${pIdx}" ${pIdx === order.length - 1 ? 'disabled' : ''} title="Niche move karein" class="w-6 h-5 rounded bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-25 text-zinc-200 text-[9px] font-black leading-none flex items-center justify-center border border-zinc-700">▼</button>
+                </div>
                 <div class="min-w-0 flex-1 cursor-pointer" data-sd-toggle="${escapeHtml(nm)}">
                   <div class="font-extrabold text-[15px] truncate ${g.allCleared ? 'text-green-300' : 'text-white'}">${escapeHtml(nm)}</div>
                   <div class="text-[11px] text-zinc-400 mt-0.5">${g.items.length} entr${g.items.length === 1 ? 'y' : 'ies'}${g.allCleared ? ' · Cleared (Read-Only)' : ' · + to add or tap total'}</div>
@@ -7753,6 +7863,26 @@
               if (en) openDbEditModal(en, curDate);
             }));
 
+            card.querySelectorAll('[data-sd-move-up]').forEach(b => b.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const idx = parseInt(b.getAttribute('data-sd-move-up'), 10);
+              if (idx <= 0) return;
+              const newOrd = order.slice();
+              const tmp = newOrd[idx - 1]; newOrd[idx - 1] = newOrd[idx]; newOrd[idx] = tmp;
+              const merged = newOrd.concat(savedOrder.filter(x => !newOrd.includes(x)));
+              saveSdPartyOrder(merged);
+              renderDaybookView();
+            }));
+            card.querySelectorAll('[data-sd-move-dn]').forEach(b => b.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const idx = parseInt(b.getAttribute('data-sd-move-dn'), 10);
+              if (idx < 0 || idx >= order.length - 1) return;
+              const newOrd = order.slice();
+              const tmp = newOrd[idx + 1]; newOrd[idx + 1] = newOrd[idx]; newOrd[idx] = tmp;
+              const merged = newOrd.concat(savedOrder.filter(x => !newOrd.includes(x)));
+              saveSdPartyOrder(merged);
+              renderDaybookView();
+            }));
             daybookList.appendChild(card);
           });
         }
@@ -11639,6 +11769,25 @@
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Factory Sync Code (Same on both phones)</label>
                 <input name="roomCode" type="text" value="${escapeHtml(state.syncConfig.roomCode)}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500" />
               </div>
+              <div class="p-3 rounded-xl border border-sky-500/40 bg-sky-950/25 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="text-xs font-bold text-sky-300">🔐 Firebase Auth (For <code class="text-amber-300">auth != null</code> Rules)</div>
+                  ${state.syncConfig.firebaseIdToken
+                    ? `<button type="button" id="fbSignOutBtn" class="px-2 py-0.5 rounded bg-rose-800 hover:bg-rose-700 text-white text-[10px] font-bold">Sign Out</button>`
+                    : `<span class="text-[10px] text-zinc-400">Not signed in</span>`}
+                </div>
+                <input id="fbApiKeyInput" name="firebaseApiKey" type="text" autocomplete="off" value="${escapeHtml(state.syncConfig.firebaseApiKey || '')}" placeholder="Firebase Web API Key (AIza...)" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs" />
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <input id="fbEmailInput" name="firebaseEmail" type="email" autocomplete="username" value="${escapeHtml(state.syncConfig.firebaseEmail || '')}" placeholder="Auth Email" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs" />
+                  <input id="fbPwdInput" type="password" autocomplete="current-password" placeholder="Password" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs" />
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span id="fbAuthStatusMsg" class="text-[10px] font-semibold ${state.syncConfig.firebaseIdToken ? 'text-emerald-300' : 'text-zinc-400'} truncate">
+                    ${state.syncConfig.firebaseIdToken ? ('✅ Signed in: ' + escapeHtml(state.syncConfig.firebaseEmail || 'Active')) : 'Email/Password se sign in karke token attach karein'}
+                  </span>
+                  <button type="button" id="fbSignInBtn" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold shrink-0">🔓 Sign In</button>
+                </div>
+              </div>
               <div class="p-3 rounded-xl border border-amber-500/40 bg-amber-950/20 space-y-3">
                 <div class="flex items-center justify-between">
                   <div class="text-xs font-bold text-amber-300">👤 Admin Photo, Login Password &amp; Edit PIN</div>
@@ -11723,6 +11872,8 @@
             const resEl = document.getElementById('syncTestResult');
             const fd = new FormData(document.getElementById('syncForm'));
             state.syncConfig.firebaseUrl = (fd.get('firebaseUrl') || '').trim();
+          state.syncConfig.firebaseApiKey = (fd.get('firebaseApiKey') || state.syncConfig.firebaseApiKey || '').trim();
+          state.syncConfig.firebaseEmail = (fd.get('firebaseEmail') || state.syncConfig.firebaseEmail || '').trim();
             state.syncConfig.roomCode = (fd.get('roomCode') || 'shameem-saleem-factory').trim();
             const ep = getFirebaseEndpoint();
             if (!ep) {
@@ -11872,6 +12023,37 @@
           msgEl.className = 'text-[11px] text-emerald-400 font-semibold';
           showToast(`${who} ka Edit PIN updated!`);
         });
+
+        const fbSignInBtn = document.getElementById('fbSignInBtn');
+        const fbSignOutBtn = document.getElementById('fbSignOutBtn');
+        const fbAuthMsg = document.getElementById('fbAuthStatusMsg');
+        if (fbSignInBtn) {
+          fbSignInBtn.addEventListener('click', async () => {
+            const key = (document.getElementById('fbApiKeyInput')?.value || '').trim();
+            const email = (document.getElementById('fbEmailInput')?.value || '').trim();
+            const pwd = document.getElementById('fbPwdInput')?.value || '';
+            if (!key || !email || !pwd) {
+              if (fbAuthMsg) { fbAuthMsg.textContent = '⚠️ API Key, Email aur Password teeno daalein'; fbAuthMsg.className = 'text-[10px] font-bold text-rose-300'; }
+              return;
+            }
+            if (fbAuthMsg) { fbAuthMsg.textContent = 'Signing in...'; fbAuthMsg.className = 'text-[10px] font-bold text-amber-300'; }
+            try {
+              const d = await firebaseAuthSignIn(key, email, pwd);
+              showToast('✅ Firebase Auth Signed In: ' + (d.email || email));
+              openSyncSettingsModal();
+            } catch (err) {
+              if (fbAuthMsg) { fbAuthMsg.textContent = '❌ ' + (err.message || 'Sign in failed'); fbAuthMsg.className = 'text-[10px] font-bold text-rose-300'; }
+              showToast('Firebase Auth Failed: ' + (err.message || 'Error'));
+            }
+          });
+        }
+        if (fbSignOutBtn) {
+          fbSignOutBtn.addEventListener('click', () => {
+            firebaseAuthSignOut();
+            showToast('Firebase Auth Signed Out');
+            openSyncSettingsModal();
+          });
+        }
 
         document.getElementById('exportJsonBtn').addEventListener('click', () => {
           const blob = new Blob([JSON.stringify({ rows: state.rows, hisabMeta: state.hisabMeta }, null, 2)], { type: 'application/json' });
