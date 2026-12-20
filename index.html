@@ -3315,10 +3315,18 @@
           return _toSafeEntries(row.fabrication?.goneEntries);
         }
         if (dept === 'washing') {
-          return _toSafeEntries(row.tanki?.goneEntries);
+          const p1 = _toSafeEntries(row.tanki?.goneEntries).map(e => ({ ...e, _part: 1 }));
+          const p2 = (row.tanki?.partialEnabled && row.tanki?.partial)
+            ? _toSafeEntries(row.tanki.partial.goneEntries).map(e => ({ ...e, _part: 2 }))
+            : [];
+          return [...p1, ...p2];
         }
         if (dept === 'packing') {
-          return _toSafeEntries(row.washing?.goneEntries);
+          const p1 = _toSafeEntries(row.washing?.goneEntries).map(e => ({ ...e, _part: 1 }));
+          const p2 = (row.washing?.partialEnabled && row.washing?.partial)
+            ? _toSafeEntries(row.washing.partial.goneEntries).map(e => ({ ...e, _part: 2 }))
+            : [];
+          return [...p1, ...p2];
         }
         return [];
       }
@@ -3344,6 +3352,14 @@
           const p1List = sorted.length >= 2 ? [sorted[0]] : sorted;
           const p2List = sorted.length >= 2 ? sorted.slice(1) : [];
           return { allCome: sorted, p1ComeList: p1List, p2ComeList: p2List, p1Come, p2Come: manualVal, autoSplit: false, total };
+        }
+        const hasTaggedParts = allCome.some(x => x._part === 2);
+        if (hasTaggedParts) {
+          const p1ComeList = allCome.filter(x => x._part !== 2);
+          const p2ComeList = allCome.filter(x => x._part === 2);
+          const p1Come = p1ComeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+          const p2Come = p2ComeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+          return { allCome, p1ComeList, p2ComeList, p1Come, p2Come, autoSplit: true, total };
         }
         if (sorted.length >= 2) {
           const p1ComeList = [sorted[0]];
@@ -4961,7 +4977,7 @@
             if (dept !== 'tanki' || !data.partialEnabled || !data.partial) return;
             const w1 = String(row.washing?.name || '').trim();
             const w2 = String(data.partial.sendToWashing || '').trim();
-            if (w1 && w2 && w1.toLowerCase() !== w2.toLowerCase()) {
+            if (w2) {
               if (!row.washing) row.washing = { washingType: '', rate: '', name: w1, goneEntries: [{ date: '', peice: '' }], status: 'Pending', paid: false };
               row.washing.partialEnabled = true;
               if (!row.washing.partial || typeof row.washing.partial !== 'object') {
