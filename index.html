@@ -3323,6 +3323,38 @@
         return [];
       }
 
+      function getStagePartComeSplit(row, dept) {
+        const allCome = getStageComeEntries(row, dept);
+        const data = row?.[dept];
+        const hasPartial = !!(data?.partialEnabled && data?.partial);
+        const total = allCome.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+        if (!hasPartial) {
+          return { allCome, p1ComeList: allCome, p2ComeList: [], p1Come: total, p2Come: 0, autoSplit: false, total };
+        }
+        const sorted = allCome.slice().sort((a, b) => {
+          const da = String(a.date || '').trim();
+          const db = String(b.date || '').trim();
+          if (da && db && da !== db) return da.localeCompare(db);
+          return 0;
+        });
+        const manualRaw = String(data.partial.comePcs ?? '').trim();
+        if (manualRaw !== '') {
+          const manualVal = parseFloat(manualRaw) || 0;
+          const p1Come = Math.max(0, total - manualVal);
+          const p1List = sorted.length >= 2 ? [sorted[0]] : sorted;
+          const p2List = sorted.length >= 2 ? sorted.slice(1) : [];
+          return { allCome: sorted, p1ComeList: p1List, p2ComeList: p2List, p1Come, p2Come: manualVal, autoSplit: false, total };
+        }
+        if (sorted.length >= 2) {
+          const p1ComeList = [sorted[0]];
+          const p2ComeList = sorted.slice(1);
+          const p1Come = p1ComeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+          const p2Come = p2ComeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+          return { allCome: sorted, p1ComeList, p2ComeList, p1Come, p2Come, autoSplit: true, total };
+        }
+        return { allCome: sorted, p1ComeList: sorted, p2ComeList: [], p1Come: total, p2Come: 0, autoSplit: false, total };
+      }
+
       function getStageTotals(row, dept) {
         const comeList = getStageComeEntries(row, dept);
         const p1GoneList = _toSafeEntries(row?.[dept]?.goneEntries);
@@ -3518,7 +3550,8 @@
 
             const hasPartial = isStage && data?.partialEnabled && data?.partial;
             if (hasPartial) {
-              const p1Come = stageStats.come;
+              const comeSplit = getStagePartComeSplit(row, cellType);
+              const p1Come = comeSplit.p1Come;
               const p1Gone = _toSafeEntries(data.goneEntries).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
               const p1Bal = p1Come - p1Gone;
               const p1Cls = data.paid ? (data.paidLight ? 'cell-paid-light' : 'cell-paid-bright') : (isClear ? 'cell-status-clear' : '');
@@ -3529,7 +3562,7 @@
               const p2 = data.partial;
               const p2Name = (p2.name || '').trim();
               const p2Clear = p2.status === 'Clear';
-              const p2Come = parseFloat(p2.comePcs) || 0;
+              const p2Come = comeSplit.p2Come;
               const p2Gone = _toSafeEntries(p2.goneEntries).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
               const p2Bal = p2Come - p2Gone;
               const p2Cls = p2.paid ? (p2.paidLight ? 'cell-paid-light' : 'cell-paid-bright') : (p2Clear ? 'cell-status-clear' : 'bg-zinc-900/50');
@@ -4419,8 +4452,9 @@
         const roMetaClass = (isLocked || isFabWorker || isPackWorker) ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white';
 
         function renderStageModalBody() {
-          const comeList = getStageComeEntries(row, dept);
-          const comeTotal = comeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+          const comeSplit = getStagePartComeSplit(row, dept);
+          const comeList = (supportsPartial && data.partialEnabled) ? comeSplit.p1ComeList : comeSplit.allCome;
+          const comeTotal = (supportsPartial && data.partialEnabled) ? comeSplit.p1Come : comeSplit.total;
           const goneTotal = (data.goneEntries || []).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
           const balance = comeTotal - goneTotal;
 
@@ -4513,7 +4547,7 @@
               <div class="grid grid-cols-3 gap-2 mb-3 text-center">
                 <div class="p-2 rounded-lg bg-sky-50 border border-sky-200">
                   <div class="text-[10px] font-semibold text-sky-700 uppercase">Come</div>
-                  <div class="text-base font-extrabold text-sky-900">${comeTotal}</div>
+                  <div id="stageComeTotalBox" class="text-base font-extrabold text-sky-900">${comeTotal}</div>
                 </div>
                 <div class="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
                   <div class="text-[10px] font-semibold text-emerald-700 uppercase">Gone</div>
@@ -4597,8 +4631,16 @@
                 const pRo = pLocked ? 'readonly disabled' : '';
                 const pRoCls = pLocked ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white';
                 const pGoneTot = (pData.goneEntries || []).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
-                const pComeVal = parseFloat(pData.comePcs) || 0;
+                const pComeVal = comeSplit.p2Come;
                 const pBal = pComeVal - pGoneTot;
+                const p2ComeList = comeSplit.p2ComeList || [];
+                const p2ComeRowsHtml = p2ComeList.length
+                  ? p2ComeList.map(c => `
+                      <div class="flex items-center justify-between text-xs py-1 border-b border-slate-200 last:border-b-0">
+                        <span class="text-slate-600">${escapeHtml(formatDateDMY(c.date) || '-')}</span>
+                        <span class="font-bold text-slate-900">${escapeHtml(c.peice || '0')} pcs</span>
+                      </div>`).join('')
+                  : '<div class="text-xs text-slate-400 py-1 text-center">Manual Part 2 Come</div>';
                 const pGoneRowsHtml = (pData.goneEntries || []).map((g, gIdx) => `
                   <div class="flex flex-wrap items-center gap-1.5 py-1.5 border-b border-slate-200 last:border-b-0">
                     <input type="date" ${pRo} data-partial-gone-field="date" data-partial-gone-idx="${gIdx}" value="${escapeHtml(g.date || '')}" class="flex-1 min-w-[115px] border border-slate-300 rounded px-2 py-1 text-xs ${pRoCls}" />
@@ -4647,8 +4689,8 @@
                     </div>
                     <div class="grid grid-cols-3 gap-2 text-center">
                       <div class="p-2 rounded-lg bg-sky-50 border border-sky-200">
-                        <label class="block text-[10px] font-semibold text-sky-700 uppercase">Part 2 Come</label>
-                        <input id="partialComeInput" type="number" inputmode="numeric" ${pRo} value="${escapeHtml(pData.comePcs || '')}" placeholder="Pcs" class="w-full mt-0.5 text-center border border-sky-300 rounded px-1.5 py-0.5 text-sm font-extrabold text-sky-900 ${pRoCls}" />
+                        <label class="block text-[10px] font-semibold text-sky-700 uppercase">Part 2 Come${comeSplit.autoSplit ? ' (Auto)' : ''}</label>
+                        <input id="partialComeInput" type="number" inputmode="numeric" ${pRo} value="${escapeHtml(String(pData.comePcs ?? '').trim() !== '' ? pData.comePcs : (comeSplit.autoSplit ? String(comeSplit.p2Come) : ''))}" placeholder="${comeSplit.autoSplit ? String(comeSplit.p2Come) : 'Pcs'}" class="w-full mt-0.5 text-center border border-sky-300 rounded px-1.5 py-0.5 text-sm font-extrabold text-sky-900 ${pRoCls}" />
                       </div>
                       <div class="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
                         <div class="text-[10px] font-semibold text-emerald-700 uppercase">Part 2 Gone</div>
@@ -4660,11 +4702,17 @@
                       </div>
                     </div>
                     <div class="border border-slate-200 rounded-xl overflow-hidden">
-                      <div class="bg-slate-800 text-white text-xs font-bold px-3 py-2 flex items-center justify-between">
-                        <span>Part 2 Gone (Date &amp; Peice)</span>
-                        ${!pLocked ? '<button id="addPartialGoneBtn" type="button" class="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-[11px] font-bold">+ Add Gone</button>' : ''}
+                      <div class="grid grid-cols-1 sm:grid-cols-12 bg-slate-800 text-white text-xs font-bold">
+                        <div class="sm:col-span-4 px-3 py-2 border-b sm:border-b-0 sm:border-r border-slate-700">Part 2 Come</div>
+                        <div class="sm:col-span-8 px-3 py-2 flex items-center justify-between">
+                          <span>Part 2 Gone (Date &amp; Peice)</span>
+                          ${!pLocked ? '<button id="addPartialGoneBtn" type="button" class="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-[11px] font-bold">+ Add Gone</button>' : ''}
+                        </div>
                       </div>
-                      <div class="p-2.5 bg-white">${pGoneRowsHtml}</div>
+                      <div class="grid grid-cols-1 sm:grid-cols-12">
+                        <div class="sm:col-span-4 p-2.5 bg-slate-50 border-b sm:border-b-0 sm:border-r border-slate-200">${p2ComeRowsHtml}</div>
+                        <div class="sm:col-span-8 p-2.5 bg-white">${pGoneRowsHtml}</div>
+                      </div>
                     </div>
                     ${rc.isAdmin && appMode !== 'view' ? `
                     <div class="flex items-center justify-between">
@@ -4736,11 +4784,15 @@
                   const f = inp.getAttribute('data-partial-gone-field');
                   if (pData.goneEntries[gIdx]) pData.goneEntries[gIdx][f] = inp.value;
                 });
+                const updatedSplit = getStagePartComeSplit(row, dept);
                 const pGone = (pData.goneEntries || []).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
                 const pgBox = document.getElementById('partialGoneTotalBox');
                 const pbBox = document.getElementById('partialBalanceBox');
+                const cBox = document.getElementById('stageComeTotalBox');
                 if (pgBox) pgBox.textContent = pGone;
-                if (pbBox) pbBox.textContent = (parseFloat(pData.comePcs) || 0) - pGone;
+                if (pbBox) pbBox.textContent = updatedSplit.p2Come - pGone;
+                if (cBox) cBox.textContent = updatedSplit.p1Come;
+                if (bBox) bBox.textContent = updatedSplit.p1Come - newGone;
               }
             }
           }
@@ -5270,15 +5322,20 @@
           const p2Ok = p2 && !p2.paid && (!needsClear || p2.status === 'Clear') && (!name || (p2.name || '').trim() === name);
 
           if (d.partialEnabled && p2) {
-            const p1ComeList = getStageComeEntries(r, dept);
-            const p1Come = p1ComeList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+            const split = getStagePartComeSplit(r, dept);
+            const p1Come = split.p1Come;
             const p1GoneList = _toSafeEntries(d.goneEntries);
             const p1Gone = p1GoneList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
 
             const p2GoneList = _toSafeEntries(p2.goneEntries);
             const p2Gone = p2GoneList.reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
-            const p2Come = parseFloat(p2.comePcs) || p2Gone || 0;
+            const p2Come = split.p2Come || p2Gone || 0;
 
+            if (p1Ok && !p2Ok) {
+              const rate1 = parseFloat(d.rate || entry.rate) || 0;
+              const d1 = (p1GoneList[0] && p1GoneList[0].date) ? p1GoneList[0].date : '';
+              return { pcs: p1Come, come: p1Come, gone: p1Gone, rate: rate1, amount: p1Come * rate1, date: entry.date || d1 || r.date || '', rateReadonly: true };
+            }
             if (p2Ok && !p1Ok) {
               const rate2 = parseFloat(p2.rate || entry.rate) || 0;
               const d2 = (p2GoneList[0] && p2GoneList[0].date) ? p2GoneList[0].date : '';
