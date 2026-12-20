@@ -2637,10 +2637,11 @@
             ? oldLines.map(l => ({ date: l.date || '', peice: l.peice || '', ripit: l.ripit || '' }))
             : [{ date: '', peice: '', ripit: '' }];
         }
-        // Auto-sync Washing Part 2 sendToPacking -> Packing Part 2 on load/normalize
+        // Auto-sync Washing Part 2 -> Packing Part 2 on load/normalize
         if (r.washing?.partialEnabled && r.washing?.partial) {
           const pk2 = String(r.washing.partial.sendToPacking || '').trim();
-          if (pk2) {
+          const wP2Gone = _toSafeEntries(r.washing.partial.goneEntries).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
+          if (pk2 || wP2Gone > 0) {
             r.packing.partialEnabled = true;
             if (!r.packing.partial || typeof r.packing.partial !== 'object') {
               r.packing.partial = {
@@ -2654,7 +2655,7 @@
                 paid: false,
                 paidLight: false
               };
-            } else if (!String(r.packing.partial.name || '').trim()) {
+            } else if (pk2 && !String(r.packing.partial.name || '').trim()) {
               r.packing.partial.name = pk2;
             }
           }
