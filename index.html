@@ -2637,6 +2637,28 @@
             ? oldLines.map(l => ({ date: l.date || '', peice: l.peice || '', ripit: l.ripit || '' }))
             : [{ date: '', peice: '', ripit: '' }];
         }
+        // Auto-sync Washing Part 2 sendToPacking -> Packing Part 2 on load/normalize
+        if (r.washing?.partialEnabled && r.washing?.partial) {
+          const pk2 = String(r.washing.partial.sendToPacking || '').trim();
+          if (pk2) {
+            r.packing.partialEnabled = true;
+            if (!r.packing.partial || typeof r.packing.partial !== 'object') {
+              r.packing.partial = {
+                name: pk2,
+                rate: '',
+                washingType: '',
+                ripitEnabled: false,
+                comePcs: '',
+                goneEntries: [{ date: todayISO(), peice: '' }],
+                status: 'Pending',
+                paid: false,
+                paidLight: false
+              };
+            } else if (!String(r.packing.partial.name || '').trim()) {
+              r.packing.partial.name = pk2;
+            }
+          }
+        }
         if (r.packing.goneEntries.length === 0) r.packing.goneEntries.push({ date: '', peice: '', ripit: '' });
         STAGE_FLOW_ORDER.forEach(d => {
           const st = r[d];
@@ -4761,23 +4783,24 @@
           `);
 
           function syncInputsToData() {
-            if (isLocked) return;
-            const nameEl = document.getElementById('stageNameInput');
-            const rateEl = document.getElementById('stageRateInput');
-            const washEl = document.getElementById('stageWashingTypeInput');
-            const sendWashEl = document.getElementById('stageSendToWashingInput');
-            const sendPackEl = document.getElementById('stageSendToPackingInput');
-            if (nameEl) data.name = nameEl.value.trim();
-            if (rateEl) data.rate = rateEl.value;
-            if (washEl) data.washingType = washEl.value.trim();
-            if (sendWashEl) row.washing.name = sendWashEl.value.trim();
-            if (sendPackEl) row.packing.name = sendPackEl.value.trim();
+            if (!isLocked) {
+              const nameEl = document.getElementById('stageNameInput');
+              const rateEl = document.getElementById('stageRateInput');
+              const washEl = document.getElementById('stageWashingTypeInput');
+              const sendWashEl = document.getElementById('stageSendToWashingInput');
+              const sendPackEl = document.getElementById('stageSendToPackingInput');
+              if (nameEl) data.name = nameEl.value.trim();
+              if (rateEl) data.rate = rateEl.value;
+              if (washEl) data.washingType = washEl.value.trim();
+              if (sendWashEl) row.washing.name = sendWashEl.value.trim();
+              if (sendPackEl) row.packing.name = sendPackEl.value.trim();
 
-            document.querySelectorAll('[data-gone-field]').forEach(inp => {
-              const idx = parseInt(inp.getAttribute('data-gone-idx'), 10);
-              const field = inp.getAttribute('data-gone-field');
-              if (data.goneEntries[idx]) data.goneEntries[idx][field] = inp.value;
-            });
+              document.querySelectorAll('[data-gone-field]').forEach(inp => {
+                const idx = parseInt(inp.getAttribute('data-gone-idx'), 10);
+                const field = inp.getAttribute('data-gone-field');
+                if (data.goneEntries[idx]) data.goneEntries[idx][field] = inp.value;
+              });
+            }
 
             const newGone = (data.goneEntries || []).reduce((s, x) => s + (parseFloat(x.peice) || 0), 0);
             const gBox = document.getElementById('stageGoneTotalBox');
