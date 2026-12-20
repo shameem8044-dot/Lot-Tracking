@@ -3675,7 +3675,7 @@
             ${renderJobCell('washing', row.washing, getStageTotals(row, 'washing'))}
 
             <!-- packing -->
-            ${renderJobCell('packing', { name: packName, status: row.packing?.status, paid: row.packing?.paid, paidLight: row.packing?.paidLight }, getStageTotals(row, 'packing'))}
+            ${renderJobCell('packing', Object.assign({}, row.packing, { name: packName || row.packing?.name || '' }), getStageTotals(row, 'packing'))}
 
             <!-- Jama -->
             ${(() => {
