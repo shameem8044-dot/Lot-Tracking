@@ -2892,6 +2892,212 @@
         return _idbCachePromise;
       }
 
+      const PHOTO_STRIP_KEYS = new Set(['comePhoto', 'gonePhoto', 'photo']);
+      const AUTO_BACKUP_DATE_KEY = 'lot_tracker_v2_last_auto_backup_date';
+      const AUTO_BACKUP_META_KEY = 'lot_tracker_v2_auto_backup_meta';
+      const GDRIVE_CFG_KEY = 'lot_tracker_v2_gdrive_cfg';
+      const MAX_DAILY_BACKUPS = 7;
+
+      function stripPhotosForCloud(obj) {
+        if (obj === null || typeof obj !== 'object') return obj;
+        if (Array.isArray(obj)) return obj.map(stripPhotosForCloud);
+        const out = {};
+        for (const k of Object.keys(obj)) {
+          if (PHOTO_STRIP_KEYS.has(k) || k === 'adminPhotos') {
+            out[k] = (k === 'adminPhotos') ? {} : '';
+            continue;
+          }
+          const v = obj[k];
+          if (typeof v === 'string' && v.startsWith('data:image/')) {
+            out[k] = '';
+            continue;
+          }
+          out[k] = (v && typeof v === 'object') ? stripPhotosForCloud(v) : v;
+        }
+        return out;
+      }
+
+      function preserveLocalPhotos(localRow, targetRow) {
+        if (!localRow || !targetRow) return targetRow;
+        const multiDepts = ['fabrication', 'tanki', 'washing', 'packing'];
+        multiDepts.forEach(d => {
+          const ld = localRow[d];
+          const td = targetRow[d];
+          if (!ld || !td) return;
+          if (ld.comePhoto && !td.comePhoto) {
+            td.comePhoto = ld.comePhoto;
+            if (ld.comePhotoAt && !td.comePhotoAt) td.comePhotoAt = ld.comePhotoAt;
+          }
+          if (ld.gonePhoto && !td.gonePhoto) {
+            td.gonePhoto = ld.gonePhoto;
+            if (ld.gonePhotoAt && !td.gonePhotoAt) td.gonePhotoAt = ld.gonePhotoAt;
+          }
+        });
+        const singleDepts = ['embroidery', 'laser', 'print'];
+        singleDepts.forEach(d => {
+          const ld = localRow[d];
+          const td = targetRow[d];
+          if (!ld || !td) return;
+          if (ld.photo && !td.photo) {
+            td.photo = ld.photo;
+            if (ld.photoAt && !td.photoAt) td.photoAt = ld.photoAt;
+          }
+        });
+        return targetRow;
+      }
+
+      function _idbPutKey(key, val) {
+        return _openTrackerIdb().then(db => new Promise(resolve => {
+          if (!db) return resolve(false);
+          try {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).put(val, key);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (_) { resolve(false); }
+        }));
+      }
+
+      function _idbGetKey(key) {
+        return _openTrackerIdb().then(db => new Promise(resolve => {
+          if (!db) return resolve(null);
+          try {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const req = tx.objectStore(IDB_STORE).get(key);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          } catch (_) { resolve(null); }
+        }));
+      }
+
+      function _idbDeleteKey(key) {
+        return _openTrackerIdb().then(db => new Promise(resolve => {
+          if (!db) return resolve(false);
+          try {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).delete(key);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (_) { resolve(false); }
+        }));
+      }
+
+      function getAutoBackupMetaList() {
+        try {
+          const arr = JSON.parse(localStorage.getItem(AUTO_BACKUP_META_KEY) || '[]');
+          return Array.isArray(arr) ? arr : [];
+        } catch (_) { return []; }
+      }
+
+      function saveAutoBackupMetaList(arr) {
+        try { localStorage.setItem(AUTO_BACKUP_META_KEY, JSON.stringify(arr)); } catch (_) {}
+      }
+
+      async function runAutoDailyBackupIfNeeded(forceNow) {
+        try {
+          const today = todayISO();
+          const lastDate = localStorage.getItem(AUTO_BACKUP_DATE_KEY) || '';
+          if (!forceNow && lastDate === today) return false;
+          if (typeof getBackupPayloadString !== 'function') return false;
+          if (!state.rows || state.rows.length === 0) return false;
+          const jsonStr = getBackupPayloadString();
+          const key = 'auto_backup_' + today;
+          const ok = await _idbPutKey(key, jsonStr);
+          if (!ok) return false;
+          localStorage.setItem(AUTO_BACKUP_DATE_KEY, today);
+          const meta = getAutoBackupMetaList().filter(m => m && m.date !== today);
+          meta.unshift({
+            date: today,
+            key,
+            ts: Date.now(),
+            sizeKB: Math.round(jsonStr.length / 1024),
+            lotsCount: state.rows.length
+          });
+          while (meta.length > MAX_DAILY_BACKUPS) {
+            const removed = meta.pop();
+            if (removed && removed.key) _idbDeleteKey(removed.key);
+          }
+          saveAutoBackupMetaList(meta);
+          if (forceNow && typeof showToast === 'function') {
+            showToast('💾 Daily backup saved (' + today + ', ' + Math.round(jsonStr.length / 1024) + ' KB)');
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function getGdriveConfig() {
+        try {
+          const cfg = JSON.parse(localStorage.getItem(GDRIVE_CFG_KEY) || '{}');
+          return { clientId: String(cfg.clientId || '').trim(), folderName: String(cfg.folderName || 'Addis_Lot_Tracker_Backups').trim() };
+        } catch (_) { return { clientId: '', folderName: 'Addis_Lot_Tracker_Backups' }; }
+      }
+
+      function saveGdriveConfig(cfg) {
+        try { localStorage.setItem(GDRIVE_CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+      }
+
+      function _loadGisScript() {
+        return new Promise((resolve, reject) => {
+          if (window.google && window.google.accounts && window.google.accounts.oauth2) return resolve(true);
+          const existing = document.getElementById('gisOauthScript');
+          if (existing) {
+            existing.addEventListener('load', () => resolve(true));
+            existing.addEventListener('error', () => reject(new Error('Google script load failed')));
+            return;
+          }
+          const s = document.createElement('script');
+          s.id = 'gisOauthScript';
+          s.src = 'https://accounts.google.com/gsi/client';
+          s.async = true;
+          s.onload = () => resolve(true);
+          s.onerror = () => reject(new Error('Google script load failed'));
+          document.head.appendChild(s);
+        });
+      }
+
+      async function uploadBackupToGoogleDrive() {
+        const cfg = getGdriveConfig();
+        if (!cfg.clientId) {
+          if (typeof saveBackupToUserLocation === 'function') {
+            showToast('Google Client ID set nahi hai — JSON backup download ho raha hai (ise Google Drive me upload kar sakte hain).');
+            saveBackupToUserLocation(false);
+          }
+          return;
+        }
+        try {
+          showToast('Google Drive se connect ho raha hai...');
+          await _loadGisScript();
+          const token = await new Promise((resolve, reject) => {
+            const client = window.google.accounts.oauth2.initTokenClient({
+              client_id: cfg.clientId,
+              scope: 'https://www.googleapis.com/auth/drive.file',
+              callback: (resp) => {
+                if (resp && resp.access_token) resolve(resp.access_token);
+                else reject(new Error(resp?.error || 'Google Auth cancelled'));
+              }
+            });
+            client.requestAccessToken({ prompt: '' });
+          });
+          const payloadStr = getBackupPayloadString();
+          const fileName = 'Addis_Lot_Tracker_Backup_' + todayISO() + '.json';
+          const metadata = { name: fileName, mimeType: 'application/json' };
+          const form = new FormData();
+          form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+          form.append('file', new Blob([payloadStr], { type: 'application/json' }));
+          const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + token },
+            body: form
+          });
+          if (!res.ok) throw new Error('Drive upload failed (' + res.status + ')');
+          showToast('☁️ Full Backup (with photos) Google Drive me save ho gaya: ' + fileName);
+        } catch (err) {
+          showToast('Google Drive error: ' + (err.message || err));
+        }
+      }
+
       function saveStateToIdb(payload) {
         _openTrackerIdb().then(db => {
           if (!db) return;
@@ -2938,6 +3144,34 @@
                 if (parsed.hisabMeta && typeof parsed.hisabMeta === 'object') state.hisabMeta = parsed.hisabMeta;
                 renderTable();
                 if (typeof widgetOpen !== 'undefined' && widgetOpen && typeof renderLiveWidget === 'function') renderLiveWidget();
+              } else {
+                // Restore local photos from IndexedDB even if text timestamp in localStorage is newer
+                let restoredAnyPhoto = false;
+                const byKey = new Map();
+                parsed.rows.forEach(ir => {
+                  const nr = normalizeRowStages(ir);
+                  const norm = normalizeLotNo(nr.lotNo || '');
+                  const k = norm ? ((nr.tableKey || 'Main') + '::' + norm.toLowerCase()) : ('id::' + nr.id);
+                  byKey.set(k, nr);
+                });
+                state.rows.forEach(lr => {
+                  const norm = normalizeLotNo(lr.lotNo || '');
+                  const k = norm ? ((lr.tableKey || 'Main') + '::' + norm.toLowerCase()) : ('id::' + lr.id);
+                  const ir = byKey.get(k);
+                  if (ir) {
+                    preserveLocalPhotos(ir, lr);
+                    restoredAnyPhoto = true;
+                  }
+                });
+                if (parsed.adminPhotos && typeof parsed.adminPhotos === 'object') {
+                  Object.keys(parsed.adminPhotos).forEach(ak => {
+                    if (parsed.adminPhotos[ak] && !state.adminPhotos[ak]) state.adminPhotos[ak] = parsed.adminPhotos[ak];
+                  });
+                }
+                if (parsed.partyQrData && typeof parsed.partyQrData === 'object') {
+                  state.partyQrData = Object.assign({}, parsed.partyQrData, state.partyQrData || {});
+                }
+                if (restoredAnyPhoto) renderTable();
               }
             };
           } catch (_) {}
@@ -2972,11 +3206,13 @@
           _lastLocalUpdatedAt = payload.updatedAt;
           saveStateToIdb(payload);
           try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+            // Save lightweight text-only snapshot in localStorage (stops Android WebView OOM/app restarts!)
+            // Full snapshot with all uploaded photos is ALWAYS safely stored in IndexedDB & Backup files.
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(stripPhotosForCloud(payload)));
           } catch (quotaErr) {
             if (!_idbQuotaToastShown && typeof showToast === 'function') {
               _idbQuotaToastShown = true;
-              showToast('💾 Storage heavy hone se photo data safe IndexedDB me save ho raha hai!');
+              showToast('💾 Data safe IndexedDB me save ho raha hai!');
             }
           }
         } catch (e) {
@@ -3098,8 +3334,8 @@
             const res = await fetch(pushUrl, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                editPin: state.editPin, adminPins: state.adminPins, adminPasswords: state.adminPasswords, adminPhotos: state.adminPhotos,
+              body: JSON.stringify(stripPhotosForCloud({
+                editPin: state.editPin, adminPins: state.adminPins, adminPasswords: state.adminPasswords, adminPhotos: {},
                 tables: state.tables,
                 activeTable: state.activeTable,
                 rows: state.rows,
@@ -3114,11 +3350,11 @@
                 daybookClearedBatches: state.daybookClearedBatches,
                 settledDaybookKeys: state.settledDaybookKeys,
                 pinnedLiveBalances: state.pinnedLiveBalances,
-                partyQrData: state.partyQrData,
+                partyQrData: {},
                 hisabMeta: state.hisabMeta,
                 updatedBy: state.activeUser,
                 updatedAt: pushTs
-              })
+              }))
             });
             if (res.ok) {
               isPushPending = false;
@@ -3139,7 +3375,7 @@
             lastPushFailed = true;
             updateSyncBadge('error', 'Offline (Saved)');
           }
-        }, 600);
+        }, 1200);
       }
 
       async function pullFromCloud(silent) {
@@ -3174,7 +3410,13 @@
             if (data.editPin) state.editPin = data.editPin === '4311' ? DEFAULT_EDIT_PIN : String(data.editPin);
             if (data.adminPins && typeof data.adminPins === 'object') state.adminPins = Object.assign({ Shameem: DEFAULT_EDIT_PIN, Saleem: DEFAULT_EDIT_PIN }, data.adminPins);
             if (data.adminPasswords && typeof data.adminPasswords === 'object') state.adminPasswords = Object.assign({ Shameem: '', Saleem: '' }, data.adminPasswords);
-            if (data.adminPhotos && typeof data.adminPhotos === 'object') state.adminPhotos = Object.assign({ Shameem: '', Saleem: '' }, data.adminPhotos);
+            if (data.adminPhotos && typeof data.adminPhotos === 'object') {
+              const mergedAdminPhotos = Object.assign({ Shameem: '', Saleem: '' }, state.adminPhotos);
+              Object.keys(data.adminPhotos).forEach(ak => {
+                if (data.adminPhotos[ak] && !mergedAdminPhotos[ak]) mergedAdminPhotos[ak] = data.adminPhotos[ak];
+              });
+              state.adminPhotos = mergedAdminPhotos;
+            }
             if (Array.isArray(data.tables) && data.tables.length) {
               const tSet = new Set([...(state.tables || ['Main']), ...data.tables]);
               state.tables = Array.from(tSet);
@@ -3202,8 +3444,12 @@
                 const lTs = Number(existing.updatedAt) || 0;
                 const cTs = Number(cr.updatedAt) || 0;
                 if (cTs > lTs) {
+                  // Accept newer text/digital entry from Firebase while preserving ALL local uploaded photos
+                  preserveLocalPhotos(existing, cr);
                   mergedMap.set(k, cr);
                 } else if (lTs > cTs) {
+                  // Keep local newer entry (and preserve any missing photos just in case)
+                  preserveLocalPhotos(cr, existing);
                   localHadNewer = true;
                 }
               }
@@ -3304,10 +3550,22 @@
         }
       }
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && getFirebaseEndpoint() && state.syncConfig.autoSync) {
-          pullFromCloud(true);
+        if (document.hidden) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        } else {
+          setTimeout(() => {
+            if (document.hidden) return;
+            runAutoDailyBackupIfNeeded(false);
+            if (getFirebaseEndpoint() && state.syncConfig.autoSync) {
+              pullFromCloud(true);
+              clearInterval(pollTimer);
+              pollTimer = setInterval(() => pullFromCloud(true), 10000);
+            }
+          }, 2500);
         }
       });
+      setTimeout(() => runAutoDailyBackupIfNeeded(false), 8000);
 
       if (bc) {
         bc.onmessage = (ev) => {
@@ -11853,6 +12111,44 @@
                   📂 Choose File &amp; Restore Data
                 </button>
               </div>
+
+              <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="text-sm font-bold text-slate-900">3. Automatic Daily Backup (IndexedDB)</div>
+                  <button id="modalRunAutoBackupNowBtn" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold">Run Now</button>
+                </div>
+                <p class="text-xs text-slate-600">Har din apne aap <strong>text + uploaded photos</strong> ka full snapshot safe save hota hai (last 7 days history).</p>
+                <div id="autoBackupListBox" class="space-y-1.5 max-h-40 overflow-y-auto">
+                  ${(() => {
+                    const list = getAutoBackupMetaList();
+                    if (!list.length) return '<div class="text-xs text-slate-500 py-1">Abhi koi daily backup nahi bana hai.</div>';
+                    return list.map(m => `
+                      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-xs">
+                        <div>
+                          <div class="font-bold text-slate-800">${escapeHtml(m.date)}</div>
+                          <div class="text-[10px] text-slate-500">${m.lotsCount || 0} lots • ${m.sizeKB || 0} KB</div>
+                        </div>
+                        <div class="flex gap-1.5">
+                          <button type="button" data-dl-auto-backup="${escapeHtml(m.key)}" data-dl-date="${escapeHtml(m.date)}" class="px-2 py-1 rounded bg-sky-600 text-white text-[10px] font-bold">⬇</button>
+                          <button type="button" data-restore-auto-backup="${escapeHtml(m.key)}" class="px-2 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">↺</button>
+                        </div>
+                      </div>
+                    `).join('');
+                  })()}
+                </div>
+              </div>
+
+              <div class="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2">
+                <div class="text-sm font-bold text-slate-900">4. Google Drive Backup (Full + Photos)</div>
+                <p class="text-xs text-slate-600">Apna Google OAuth Client ID set karein to seedha Drive me upload hoga, warna JSON file download hokar Drive me save kar sakte hain.</p>
+                <div class="flex gap-2">
+                  <input id="gdriveClientIdInput" type="text" autocomplete="off" value="${escapeHtml(getGdriveConfig().clientId)}" placeholder="Google OAuth Client ID (optional)" class="flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white" />
+                  <button id="gdriveSaveCfgBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold">Save</button>
+                </div>
+                <button id="modalGdriveUploadBtn" type="button" class="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow">
+                  ☁️ Backup Now to Google Drive
+                </button>
+              </div>
             </div>
           </div>
         `);
@@ -11861,6 +12157,61 @@
         const quickBtn = document.getElementById('modalBackupQuickBtn');
         if (quickBtn) quickBtn.addEventListener('click', () => saveBackupToUserLocation(true));
         document.getElementById('modalRestoreBtn').addEventListener('click', restoreBackupFromUserLocation);
+        const runNowBtn = document.getElementById('modalRunAutoBackupNowBtn');
+        if (runNowBtn) runNowBtn.addEventListener('click', async () => {
+          await runAutoDailyBackupIfNeeded(true);
+          openBackupRestoreModal();
+        });
+        document.querySelectorAll('[data-dl-auto-backup]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const k = btn.getAttribute('data-dl-auto-backup');
+            const dt = btn.getAttribute('data-dl-date') || todayISO();
+            const raw = await _idbGetKey(k);
+            if (!raw) return showToast('Backup not found');
+            const blob = new Blob([raw], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'Addis_Lot_Tracker_Backup_' + dt + '.json';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          });
+        });
+        document.querySelectorAll('[data-restore-auto-backup]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const k = btn.getAttribute('data-restore-auto-backup');
+            if (!confirm('Is daily backup se data restore karna hai?')) return;
+            const raw = await _idbGetKey(k);
+            if (!raw) return showToast('Backup not found');
+            try {
+              const parsed = JSON.parse(raw);
+              if (!Array.isArray(parsed.rows)) throw new Error('Invalid backup');
+              state.rows = parsed.rows.map(normalizeRowStages);
+              if (parsed.savedHisabs) state.savedHisabs = parsed.savedHisabs;
+              if (parsed.daybook) state.daybook = parsed.daybook;
+              if (parsed.maalDaybook) state.maalDaybook = parsed.maalDaybook;
+              if (parsed.alterData) state.alterData = parsed.alterData;
+              if (parsed.supplyData) state.supplyData = parsed.supplyData;
+              if (parsed.partyQrData) state.partyQrData = parsed.partyQrData;
+              saveLocalState();
+              renderTable();
+              closeModal();
+              showToast('✅ Daily backup restore ho gaya!');
+            } catch (e) { showToast('Restore failed: ' + e.message); }
+          });
+        });
+        const gSaveBtn = document.getElementById('gdriveSaveCfgBtn');
+        if (gSaveBtn) gSaveBtn.addEventListener('click', () => {
+          const cid = (document.getElementById('gdriveClientIdInput').value || '').trim();
+          saveGdriveConfig({ clientId: cid, folderName: 'Addis_Lot_Tracker_Backups' });
+          showToast('Google Drive config saved!');
+        });
+        const gUpBtn = document.getElementById('modalGdriveUploadBtn');
+        if (gUpBtn) gUpBtn.addEventListener('click', () => {
+          const cid = (document.getElementById('gdriveClientIdInput').value || '').trim();
+          if (cid) saveGdriveConfig({ clientId: cid, folderName: 'Addis_Lot_Tracker_Backups' });
+          uploadBackupToGoogleDrive();
+        });
       }
 
       function openSyncSettingsModal() {
