@@ -2898,11 +2898,15 @@
       const GDRIVE_CFG_KEY = 'lot_tracker_v2_gdrive_cfg';
       const MAX_DAILY_BACKUPS = 7;
 
-      function stripPhotosForCloud(obj) {
+      function stripPhotosForCloud(obj, keepPartyQr) {
         if (obj === null || typeof obj !== 'object') return obj;
-        if (Array.isArray(obj)) return obj.map(stripPhotosForCloud);
+        if (Array.isArray(obj)) return obj.map(item => stripPhotosForCloud(item, keepPartyQr));
         const out = {};
         for (const k of Object.keys(obj)) {
+          if (keepPartyQr && k === 'partyQrData') {
+            out[k] = obj[k];
+            continue;
+          }
           if (PHOTO_STRIP_KEYS.has(k) || k === 'adminPhotos') {
             out[k] = (k === 'adminPhotos') ? {} : '';
             continue;
@@ -2912,9 +2916,62 @@
             out[k] = '';
             continue;
           }
-          out[k] = (v && typeof v === 'object') ? stripPhotosForCloud(v) : v;
+          out[k] = (v && typeof v === 'object') ? stripPhotosForCloud(v, keepPartyQr) : v;
         }
         return out;
+      }
+
+      function preservePartyQrData(sourceQr, targetQr) {
+        const res = Object.assign({}, targetQr || {});
+        if (!sourceQr || typeof sourceQr !== 'object') return res;
+        Object.keys(sourceQr).forEach(partyKey => {
+          const s = sourceQr[partyKey];
+          if (!s || typeof s !== 'object') return;
+          const t = res[partyKey];
+          if (!t || typeof t !== 'object') {
+            res[partyKey] = s;
+            return;
+          }
+          const merged = Object.assign({}, s, t);
+          // Never let an empty string overwrite a non-empty QR image/upi/bank detail
+          Object.keys(s).forEach(f => {
+            const sv = s[f];
+            const tv = t[f];
+            if (sv && (!tv || (typeof tv === 'string' && tv.trim() === ''))) {
+              merged[f] = sv;
+            }
+          });
+          // Merge qrs array if present (keep non-empty images!)
+          if (Array.isArray(s.qrs) || Array.isArray(t.qrs)) {
+            const sArr = Array.isArray(s.qrs) ? s.qrs : [];
+            const tArr = Array.isArray(t.qrs) ? t.qrs : [];
+            const byId = new Map();
+            sArr.forEach((q, idx) => {
+              if (!q) return;
+              const qk = q.id || q.label || ('idx_' + idx);
+              byId.set(qk, Object.assign({}, q));
+            });
+            tArr.forEach((q, idx) => {
+              if (!q) return;
+              const qk = q.id || q.label || ('idx_' + idx);
+              const prev = byId.get(qk);
+              if (!prev) {
+                byId.set(qk, Object.assign({}, q));
+              } else {
+                const mq = Object.assign({}, prev, q);
+                Object.keys(prev).forEach(qf => {
+                  if (prev[qf] && (!q[qf] || (typeof q[qf] === 'string' && q[qf].trim() === ''))) {
+                    mq[qf] = prev[qf];
+                  }
+                });
+                byId.set(qk, mq);
+              }
+            });
+            merged.qrs = Array.from(byId.values());
+          }
+          res[partyKey] = merged;
+        });
+        return res;
       }
 
       function preserveLocalPhotos(localRow, targetRow) {
@@ -3169,7 +3226,7 @@
                   });
                 }
                 if (parsed.partyQrData && typeof parsed.partyQrData === 'object') {
-                  state.partyQrData = Object.assign({}, parsed.partyQrData, state.partyQrData || {});
+                  state.partyQrData = preservePartyQrData(parsed.partyQrData, state.partyQrData);
                 }
                 if (restoredAnyPhoto) renderTable();
               }
@@ -3208,7 +3265,7 @@
           try {
             // Save lightweight text-only snapshot in localStorage (stops Android WebView OOM/app restarts!)
             // Full snapshot with all uploaded photos is ALWAYS safely stored in IndexedDB & Backup files.
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(stripPhotosForCloud(payload)));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(stripPhotosForCloud(payload, true)));
           } catch (quotaErr) {
             if (!_idbQuotaToastShown && typeof showToast === 'function') {
               _idbQuotaToastShown = true;
@@ -3350,11 +3407,11 @@
                 daybookClearedBatches: state.daybookClearedBatches,
                 settledDaybookKeys: state.settledDaybookKeys,
                 pinnedLiveBalances: state.pinnedLiveBalances,
-                partyQrData: {},
+                partyQrData: state.partyQrData,
                 hisabMeta: state.hisabMeta,
                 updatedBy: state.activeUser,
                 updatedAt: pushTs
-              }))
+              }, true))
             });
             if (res.ok) {
               isPushPending = false;
@@ -3514,7 +3571,7 @@
               state.pinnedLiveBalances = [...data.pinnedLiveBalances];
             }
             if (data.partyQrData && typeof data.partyQrData === 'object') {
-              state.partyQrData = Object.assign({}, data.partyQrData, state.partyQrData || {});
+              state.partyQrData = preservePartyQrData(data.partyQrData, state.partyQrData);
             }
             if (data.hisabMeta && typeof data.hisabMeta === 'object') {
               Object.keys(data.hisabMeta).forEach(dept => {
