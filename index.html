@@ -8951,6 +8951,205 @@
         });
       }
 
+      const SUPPLY_SPLIT_PAY_KEY = 'lot_tracker_v2_supply_split_pay';
+
+      function getSupplySplitPayMode() {
+        try { return localStorage.getItem(SUPPLY_SPLIT_PAY_KEY) === '1'; } catch (_) { return false; }
+      }
+
+      function setSupplySplitPayMode(on) {
+        try { localStorage.setItem(SUPPLY_SPLIT_PAY_KEY, on ? '1' : '0'); } catch (_) {}
+      }
+
+      function classifySupplyPayMode(detailStr) {
+        const s = String(detailStr || '').toLowerCase();
+        if (/(upi|gpay|google\s*pay|phone\s*pe|paytm|online|bank|neft|rtgs|imps|qr|transfer|cheque|chk|account|ac\b)/i.test(s)) {
+          return 'upi';
+        }
+        return 'cash';
+      }
+
+      function computeSupplyPayBreakdown(combinedPays) {
+        let cashTotal = 0;
+        let upiTotal = 0;
+        const cashPays = [];
+        const upiPays = [];
+        (combinedPays || []).forEach(pr => {
+          const mode = classifySupplyPayMode(pr.detail);
+          const amt = pr.ignored ? 0 : (parseFloat(pr.payment) || 0);
+          if (mode === 'upi') {
+            upiTotal += amt;
+            upiPays.push(pr);
+          } else {
+            cashTotal += amt;
+            cashPays.push(pr);
+          }
+        });
+        return { cashPays, upiPays, cashTotal, upiTotal, totalPayment: cashTotal + upiTotal };
+      }
+
+      async function shareSupplyAsPdf(partyName, sup, combinedPays, st, splitMode) {
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+          showToast('PDF library load nahi hui, internet check karein.');
+          return;
+        }
+        try {
+          const { jsPDF } = window.jspdf;
+          const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+          const br = computeSupplyPayBreakdown(combinedPays);
+          const pageW = doc.internal.pageSize.getWidth();
+          const margin = 36;
+          let y = 38;
+
+          // Header banner
+          doc.setFillColor(24, 27, 34);
+          doc.rect(margin, y - 16, pageW - margin * 2, 54, 'F');
+          doc.setTextColor(245, 158, 11);
+          doc.setFontSize(10);
+          doc.setFont('helvetica', 'bold');
+          doc.text('ADDIS JEANS — INWARD SUPPLY HISAB', margin + 12, y + 2);
+          doc.setTextColor(255, 255, 255);
+          doc.setFontSize(15);
+          doc.text(String(partyName || 'Party'), margin + 12, y + 24);
+          doc.setTextColor(212, 212, 216);
+          doc.setFontSize(9);
+          doc.setFont('helvetica', 'normal');
+          doc.text('Date: ' + formatDateDMY(todayISO()), pageW - margin - 12, y + 6, { align: 'right' });
+          doc.text('By: ' + String(state.activeUser || 'User'), pageW - margin - 12, y + 22, { align: 'right' });
+          y += 54;
+
+          // Summary strip
+          const boxes = [
+            { label: 'TOTAL AMOUNT', val: 'Rs ' + st.totalAmount.toFixed(0), bg: [30, 41, 59], fg: [251, 191, 36] },
+            { label: 'CASH PAYMENT', val: 'Rs ' + br.cashTotal.toFixed(0), bg: [20, 83, 45], fg: [134, 239, 172] },
+            { label: 'UPI PAYMENT', val: 'Rs ' + br.upiTotal.toFixed(0), bg: [30, 58, 138], fg: [147, 197, 253] },
+            { label: 'BALANCE', val: 'Rs ' + st.balance.toFixed(0), bg: [245, 158, 11], fg: [24, 24, 27] }
+          ];
+          const gap = 8;
+          const boxW = (pageW - margin * 2 - gap * (boxes.length - 1)) / boxes.length;
+          boxes.forEach((b, i) => {
+            const bx = margin + i * (boxW + gap);
+            doc.setFillColor(b.bg[0], b.bg[1], b.bg[2]);
+            doc.roundedRect(bx, y, boxW, 40, 5, 5, 'F');
+            doc.setTextColor(b.fg[0], b.fg[1], b.fg[2]);
+            doc.setFontSize(7.5);
+            doc.setFont('helvetica', 'bold');
+            doc.text(b.label, bx + 8, y + 14);
+            doc.setFontSize(12);
+            doc.text(b.val, bx + 8, y + 31);
+          });
+          y += 56;
+
+          // Table 1: Inward Supply
+          doc.setTextColor(24, 24, 27);
+          doc.setFontSize(11);
+          doc.setFont('helvetica', 'bold');
+          doc.text('1. Inward Supply (Date, Detail, Amount)', margin, y);
+          y += 6;
+          const itemBody = (sup.items || []).filter(it => it && (it.date || it.detail || it.amount)).map((it, i) => [
+            String(i + 1),
+            formatDateDMY(it.date || ''),
+            String(it.detail || '-'),
+            'Rs ' + (parseFloat(it.amount) || 0).toFixed(0)
+          ]);
+          if (!itemBody.length) itemBody.push(['-', '-', 'No supply entries', 'Rs 0']);
+          doc.autoTable({
+            startY: y,
+            margin: { left: margin, right: margin },
+            head: [['#', 'Date', 'Detail', 'Amount']],
+            body: itemBody,
+            foot: [['', '', 'TOTAL AMOUNT', 'Rs ' + st.totalAmount.toFixed(0)]],
+            theme: 'grid',
+            styles: { fontSize: 9, cellPadding: 5 },
+            headStyles: { fillColor: [245, 158, 11], textColor: [24, 24, 27], fontStyle: 'bold' },
+            footStyles: { fillColor: [24, 27, 34], textColor: [251, 191, 36], fontStyle: 'bold' },
+            columnStyles: { 0: { cellWidth: 28, halign: 'center' }, 1: { cellWidth: 74 }, 3: { cellWidth: 85, halign: 'right' } }
+          });
+          y = doc.lastAutoTable.finalY + 20;
+
+          const activePays = (combinedPays || []).filter(p => !p.ignored && (parseFloat(p.payment) || 0) > 0);
+          const buildPayBody = (arr) => arr.length
+            ? arr.map((p, i) => [String(i + 1), formatDateDMY(p.date || ''), String(p.detail || '-'), 'Rs ' + (parseFloat(p.payment) || 0).toFixed(0)])
+            : [['-', '-', 'No payment entries', 'Rs 0']];
+
+          if (splitMode) {
+            const cashActive = br.cashPays.filter(p => !p.ignored && (parseFloat(p.payment) || 0) > 0);
+            const upiActive = br.upiPays.filter(p => !p.ignored && (parseFloat(p.payment) || 0) > 0);
+
+            doc.setTextColor(24, 24, 27);
+            doc.setFontSize(11);
+            doc.setFont('helvetica', 'bold');
+            doc.text('2A. Cash Payment Table', margin, y);
+            y += 6;
+            doc.autoTable({
+              startY: y,
+              margin: { left: margin, right: margin },
+              head: [['#', 'Date', 'Detail', 'Cash Payment']],
+              body: buildPayBody(cashActive),
+              foot: [['', '', 'CASH PAYMENT TOTAL', 'Rs ' + br.cashTotal.toFixed(0)]],
+              theme: 'grid',
+              styles: { fontSize: 9, cellPadding: 5 },
+              headStyles: { fillColor: [22, 163, 74], textColor: [255, 255, 255], fontStyle: 'bold' },
+              footStyles: { fillColor: [20, 83, 45], textColor: [255, 255, 255], fontStyle: 'bold' },
+              columnStyles: { 0: { cellWidth: 28, halign: 'center' }, 1: { cellWidth: 74 }, 3: { cellWidth: 95, halign: 'right' } }
+            });
+            y = doc.lastAutoTable.finalY + 18;
+
+            doc.setTextColor(24, 24, 27);
+            doc.setFontSize(11);
+            doc.setFont('helvetica', 'bold');
+            doc.text('2B. UPI / Online Payment Table', margin, y);
+            y += 6;
+            doc.autoTable({
+              startY: y,
+              margin: { left: margin, right: margin },
+              head: [['#', 'Date', 'Detail', 'UPI Payment']],
+              body: buildPayBody(upiActive),
+              foot: [['', '', 'UPI PAYMENT TOTAL', 'Rs ' + br.upiTotal.toFixed(0)]],
+              theme: 'grid',
+              styles: { fontSize: 9, cellPadding: 5 },
+              headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontStyle: 'bold' },
+              footStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold' },
+              columnStyles: { 0: { cellWidth: 28, halign: 'center' }, 1: { cellWidth: 74 }, 3: { cellWidth: 95, halign: 'right' } }
+            });
+          } else {
+            doc.setTextColor(24, 24, 27);
+            doc.setFontSize(11);
+            doc.setFont('helvetica', 'bold');
+            doc.text('2. Date & Payment Table (Merged)', margin, y);
+            y += 6;
+            doc.autoTable({
+              startY: y,
+              margin: { left: margin, right: margin },
+              head: [['#', 'Date', 'Detail', 'Payment']],
+              body: buildPayBody(activePays),
+              foot: [
+                ['', '', 'Cash Payment Total: Rs ' + br.cashTotal.toFixed(0) + '  |  UPI Payment Total: Rs ' + br.upiTotal.toFixed(0), 'TOTAL: Rs ' + br.totalPayment.toFixed(0)]
+              ],
+              theme: 'grid',
+              styles: { fontSize: 9, cellPadding: 5 },
+              headStyles: { fillColor: [16, 185, 129], textColor: [24, 24, 27], fontStyle: 'bold' },
+              footStyles: { fillColor: [24, 27, 34], textColor: [134, 239, 172], fontStyle: 'bold' },
+              columnStyles: { 0: { cellWidth: 28, halign: 'center' }, 1: { cellWidth: 74 }, 3: { cellWidth: 95, halign: 'right' } }
+            });
+          }
+
+          const safeName = String(partyName || 'party').replace(/[^a-zA-Z0-9_-]/g, '_');
+          const fileName = 'Inward_Supply_' + safeName + '_' + todayISO() + '.pdf';
+          const pdfBlob = doc.output('blob');
+          const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+          if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({ files: [pdfFile], title: 'Inward Supply — ' + partyName, text: partyName + ' Inward Supply Hisab PDF' });
+          } else {
+            doc.save(fileName);
+            showToast('📄 PDF downloaded: ' + fileName);
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          showToast('PDF share error: ' + (err.message || err));
+        }
+      }
+
       function openSupplyDetailModal(partyName) {
         if (!state.supplyData) state.supplyData = {};
         if (!state.supplyData[partyName]) {
@@ -9002,28 +9201,37 @@
             return `<th data-hcol-key="${c.key}" style="width:${c.width}px;min-width:${c.width}px;" class="px-2 py-2 ${alignCls} ${npCls}" ${npAttr}>${escapeHtml(c.label)}<span class="hisab-col-resizer no-print" title="Drag to resize"></span></th>`;
           }).join('');
 
-          const payRowsHtml = combinedPays.length ? combinedPays.map((pr, dispIdx) => {
-            const pVal = parseFloat(pr.payment) || 0;
-            if (pr.isDaybook) {
+          const splitMode = getSupplySplitPayMode();
+          const payBr = computeSupplyPayBreakdown(combinedPays);
+
+          function buildPayRowsHtml(list, emptyMsg) {
+            return list.length ? list.map((pr, dispIdx) => {
+              const pVal = parseFloat(pr.payment) || 0;
+              if (pr.isDaybook) {
+                const cMap = {
+                  idx: `<td class="px-2 py-1.5 text-amber-300 font-bold">${dispIdx + 1}</td>`,
+                  date: `<td data-sup-db-date="1" class="px-2 py-1.5 whitespace-nowrap font-semibold text-xs">${escapeHtml(formatDateDMY(pr.date))}</td>`,
+                  payment: `<td data-sup-db-pay="1" class="px-2 py-1.5 text-right font-bold text-xs">₹${pVal.toFixed(0)}</td>`,
+                  detail: `<td class="px-1.5 py-1"><input type="text" ${ro} data-sup-db-detail="${escapeHtml(pr.dbId)}" value="${escapeHtml(pr.detail || '')}" placeholder="Payment detail (Cash / UPI)" class="w-full rounded px-2 py-1 text-xs" /></td>`,
+                  action: `<td class="px-1.5 py-1 text-center no-print" data-html2canvas-ignore="true"><button type="button" data-sup-db-ignore="${escapeHtml(pr.dbId)}" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${pr.ignored ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-700 text-zinc-200'}">${pr.ignored ? 'Ignored' : 'Ignore'}</button></td>`
+                };
+                return `<tr class="${pr.ignored ? 'opacity-45 no-print' : ''}" ${pr.ignored ? 'data-html2canvas-ignore="true"' : ''}>${payCols.map(c => cMap[c.key] || '').join('')}</tr>`;
+              }
+              const pIdx = pr.pIdx;
               const cMap = {
-                idx: `<td class="px-2 py-1.5 text-amber-300 font-bold">${dispIdx + 1}</td>`,
-                date: `<td data-sup-db-date="1" class="px-2 py-1.5 whitespace-nowrap font-semibold text-xs">${escapeHtml(formatDateDMY(pr.date))}</td>`,
-                payment: `<td data-sup-db-pay="1" class="px-2 py-1.5 text-right font-bold text-xs">₹${pVal.toFixed(0)}</td>`,
-                detail: `<td class="px-1.5 py-1"><input type="text" ${ro} data-sup-db-detail="${escapeHtml(pr.dbId)}" value="${escapeHtml(pr.detail || '')}" placeholder="Payment detail" class="w-full rounded px-2 py-1 text-xs" /></td>`,
-                action: `<td class="px-1.5 py-1 text-center no-print" data-html2canvas-ignore="true"><button type="button" data-sup-db-ignore="${escapeHtml(pr.dbId)}" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${pr.ignored ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-700 text-zinc-200'}">${pr.ignored ? 'Ignored' : 'Ignore'}</button></td>`
+                idx: `<td class="px-2 py-1.5 text-zinc-400 font-bold">${dispIdx + 1}</td>`,
+                date: `<td class="px-1.5 py-1"><input type="date" ${ro} data-sup-pay-field="date" data-sup-pidx="${pIdx}" value="${escapeHtml(pr.date || '')}" class="w-full rounded px-1.5 py-1 text-xs" /></td>`,
+                payment: `<td class="px-1.5 py-1"><input type="number" step="0.01" inputmode="decimal" ${ro} data-sup-pay-field="payment" data-sup-pidx="${pIdx}" value="${escapeHtml(pr.payment || '')}" placeholder="0" class="w-full text-right font-bold rounded px-2 py-1 text-xs" /></td>`,
+                detail: `<td class="px-1.5 py-1"><input type="text" ${ro} data-sup-pay-field="detail" data-sup-pidx="${pIdx}" value="${escapeHtml(pr.detail || '')}" placeholder="Payment detail (Cash / UPI)" class="w-full rounded px-2 py-1 text-xs" /></td>`,
+                action: `<td class="px-1.5 py-1 text-center no-print" data-html2canvas-ignore="true"><div class="flex items-center justify-center gap-1"><button type="button" data-sup-pay-ignore="${pIdx}" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${pr.ignored ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-700 text-zinc-200'}">${pr.ignored ? 'Ignored' : 'Ignore'}</button><button type="button" data-del-sup-pay="${pIdx}" class="text-rose-400 hover:text-rose-300 font-bold px-1">✕</button></div></td>`
               };
               return `<tr class="${pr.ignored ? 'opacity-45 no-print' : ''}" ${pr.ignored ? 'data-html2canvas-ignore="true"' : ''}>${payCols.map(c => cMap[c.key] || '').join('')}</tr>`;
-            }
-            const pIdx = pr.pIdx;
-            const cMap = {
-              idx: `<td class="px-2 py-1.5 text-zinc-400 font-bold">${dispIdx + 1}</td>`,
-              date: `<td class="px-1.5 py-1"><input type="date" ${ro} data-sup-pay-field="date" data-sup-pidx="${pIdx}" value="${escapeHtml(pr.date || '')}" class="w-full rounded px-1.5 py-1 text-xs" /></td>`,
-              payment: `<td class="px-1.5 py-1"><input type="number" step="0.01" inputmode="decimal" ${ro} data-sup-pay-field="payment" data-sup-pidx="${pIdx}" value="${escapeHtml(pr.payment || '')}" placeholder="0" class="w-full text-right font-bold rounded px-2 py-1 text-xs" /></td>`,
-              detail: `<td class="px-1.5 py-1"><input type="text" ${ro} data-sup-pay-field="detail" data-sup-pidx="${pIdx}" value="${escapeHtml(pr.detail || '')}" placeholder="Payment detail" class="w-full rounded px-2 py-1 text-xs" /></td>`,
-              action: `<td class="px-1.5 py-1 text-center no-print" data-html2canvas-ignore="true"><div class="flex items-center justify-center gap-1"><button type="button" data-sup-pay-ignore="${pIdx}" class="px-1.5 py-0.5 rounded text-[10px] font-bold ${pr.ignored ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-700 text-zinc-200'}">${pr.ignored ? 'Ignored' : 'Ignore'}</button><button type="button" data-del-sup-pay="${pIdx}" class="text-rose-400 hover:text-rose-300 font-bold px-1">✕</button></div></td>`
-            };
-            return `<tr class="${pr.ignored ? 'opacity-45 no-print' : ''}" ${pr.ignored ? 'data-html2canvas-ignore="true"' : ''}>${payCols.map(c => cMap[c.key] || '').join('')}</tr>`;
-          }).join('') : `<tr><td colspan="${payCols.length}" class="text-center py-4 text-zinc-500">Koi payment entry nahi — + Add Payment par tap karein</td></tr>`;
+            }).join('') : `<tr><td colspan="${payCols.length}" class="text-center py-3 text-zinc-500">${emptyMsg}</td></tr>`;
+          }
+
+          const payRowsHtml = buildPayRowsHtml(combinedPays, 'Koi payment entry nahi — + Add Payment par tap karein');
+          const cashRowsHtml = buildPayRowsHtml(payBr.cashPays, 'Koi Cash payment nahi');
+          const upiRowsHtml = buildPayRowsHtml(payBr.upiPays, 'Koi UPI / Online payment nahi');
 
           openModal(`
             <div class="p-3 sm:p-5 space-y-3">
@@ -9037,6 +9245,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   ${sup.savedHistory.length ? `<button id="supSavedHistBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-zinc-600 text-[11px] font-bold">📜 Saved (${sup.savedHistory.length})</button>` : ''}
+                  <button id="supSharePdfBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-extrabold shadow">📄 Share PDF</button>
                   <button id="supShareJpegBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-extrabold shadow">🖼️ HD JPEG</button>
                   ${!isView ? '<button id="supClearSaveBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow">🧹 Clear</button>' : ''}
                   <button type="button" data-close-modal class="w-8 h-8 rounded-full bg-zinc-800 text-zinc-300 font-bold">✕</button>
@@ -9070,6 +9279,16 @@
                     <div id="supBalanceEl" class="text-base sm:text-lg font-extrabold text-zinc-950">₹${st.balance.toFixed(0)}</div>
                   </div>
                 </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="px-3 py-1.5 rounded-lg bg-green-950/50 border border-green-700/60 flex items-center justify-between">
+                    <span class="text-[11px] font-bold text-green-300">💵 Cash Payment Total</span>
+                    <span id="supCashTotalEl" class="text-sm font-extrabold text-green-200">₹${payBr.cashTotal.toFixed(0)}</span>
+                  </div>
+                  <div class="px-3 py-1.5 rounded-lg bg-sky-950/50 border border-sky-700/60 flex items-center justify-between">
+                    <span class="text-[11px] font-bold text-sky-300">📱 UPI Payment Total</span>
+                    <span id="supUpiTotalEl" class="text-sm font-extrabold text-sky-200">₹${payBr.upiTotal.toFixed(0)}</span>
+                  </div>
+                </div>
 
                 <div class="hisab-tables-pair space-y-4">
                   <!-- Table 1: Inward Supply -->
@@ -9089,21 +9308,49 @@
                     </div>
                   </div>
 
-                  <!-- Table 2: Date & Payment Table -->
-                  <div class="space-y-1.5">
+                  <!-- Table 2: Date & Payment Table (Merged or Split Cash / UPI) -->
+                  <div class="space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-1.5">
-                      <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-400">2. Date &amp; Payment Table</h4>
-                      <div class="flex items-center gap-1.5 no-print" data-html2canvas-ignore="true">
+                      <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-400">${splitMode ? '2. Payments (Cash & UPI Split)' : '2. Date &amp; Payment Table (Merged)'}</h4>
+                      <div class="flex flex-wrap items-center gap-1.5 no-print" data-html2canvas-ignore="true">
+                        <button id="supSplitToggleBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${splitMode ? 'bg-amber-500 border-amber-400 text-zinc-950' : 'bg-sky-700 hover:bg-sky-600 border-sky-500 text-white'}">${splitMode ? '🔗 Merge Table' : '🔀 Split Cash / UPI'}</button>
                         <button id="supPaysShuffleBtn" type="button" class="px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-emerald-300 border border-zinc-600 text-[11px] font-bold">⇄ Columns</button>
-                        ${!isView ? '<button id="addSupPayBtn" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold">+ Add Payment</button>' : ''}
+                        ${!isView ? '<button id="addSupPayBtn" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold">+ Cash</button><button id="addSupUpiPayBtn" type="button" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-extrabold">+ UPI</button>' : ''}
                       </div>
                     </div>
-                    <div class="overflow-x-auto border border-zinc-700 rounded-xl">
-                      <table id="supplyPaysTable" class="hisab-lot-table w-full border-collapse text-xs">
-                        <thead><tr>${payThead}</tr></thead>
-                        <tbody>${payRowsHtml}</tbody>
-                      </table>
-                    </div>
+                    ${splitMode ? `
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between px-1">
+                          <span class="text-[11px] font-extrabold text-green-400 uppercase tracking-wider">💵 2A. Cash Payment Table</span>
+                          <span id="supCashFootEl" class="text-xs font-extrabold text-green-300">Cash Total: ₹${payBr.cashTotal.toFixed(0)}</span>
+                        </div>
+                        <div class="overflow-x-auto border border-green-700/70 rounded-xl">
+                          <table id="supplyCashTable" class="hisab-lot-table w-full border-collapse text-xs">
+                            <thead><tr>${payThead}</tr></thead>
+                            <tbody>${cashRowsHtml}</tbody>
+                          </table>
+                        </div>
+                      </div>
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between px-1">
+                          <span class="text-[11px] font-extrabold text-sky-400 uppercase tracking-wider">📱 2B. UPI / Online Payment Table</span>
+                          <span id="supUpiFootEl" class="text-xs font-extrabold text-sky-300">UPI Total: ₹${payBr.upiTotal.toFixed(0)}</span>
+                        </div>
+                        <div class="overflow-x-auto border border-sky-700/70 rounded-xl">
+                          <table id="supplyUpiTable" class="hisab-lot-table w-full border-collapse text-xs">
+                            <thead><tr>${payThead}</tr></thead>
+                            <tbody>${upiRowsHtml}</tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ` : `
+                      <div class="overflow-x-auto border border-zinc-700 rounded-xl">
+                        <table id="supplyPaysTable" class="hisab-lot-table w-full border-collapse text-xs">
+                          <thead><tr>${payThead}</tr></thead>
+                          <tbody>${payRowsHtml}</tbody>
+                        </table>
+                      </div>
+                    `}
                   </div>
                 </div>
               </div>
@@ -9123,6 +9370,26 @@
           if (shufflePaysBtn) {
             shufflePaysBtn.addEventListener('click', () => {
               openSupplyColumnShuffleModal('supply_payments', 'Payment Table', isView, renderSupplyDetail);
+            });
+          }
+
+          const splitToggleBtn = document.getElementById('supSplitToggleBtn');
+          if (splitToggleBtn) {
+            splitToggleBtn.addEventListener('click', () => {
+              setSupplySplitPayMode(!getSupplySplitPayMode());
+              renderSupplyDetail();
+            });
+          }
+
+          const sharePdfBtn = document.getElementById('supSharePdfBtn');
+          if (sharePdfBtn) {
+            sharePdfBtn.addEventListener('click', () => {
+              const liveDb = getDaybookPaymentsForName(partyName);
+              const liveCombined = [
+                ...liveDb.map(d => ({ dbId: d.dbId, date: d.date, payment: d.payment, detail: sup.dbDetails[d.dbId] || d.note || '', isDaybook: true, ignored: !!sup.ignoredDbPayments[d.dbId] })),
+                ...sup.payments.map((pr, pIdx) => ({ date: pr.date || '', payment: pr.payment || '', detail: pr.detail || '', isDaybook: false, pIdx, ignored: !!pr.ignored }))
+              ].sort((a, b) => (!a.date && !b.date) ? 0 : (!a.date ? 1 : (!b.date ? -1 : a.date.localeCompare(b.date))));
+              shareSupplyAsPdf(partyName, sup, liveCombined, getSupplyTotals(partyName), getSupplySplitPayMode());
             });
           }
 
@@ -9175,12 +9442,26 @@
 
           function recalcSupplyTotals() {
             const cur = getSupplyTotals(partyName);
+            const liveDb = getDaybookPaymentsForName(partyName);
+            const liveCombined = [
+              ...liveDb.map(d => ({ dbId: d.dbId, date: d.date, payment: d.payment, detail: sup.dbDetails[d.dbId] || d.note || '', isDaybook: true, ignored: !!sup.ignoredDbPayments[d.dbId] })),
+              ...sup.payments.map((pr, pIdx) => ({ date: pr.date || '', payment: pr.payment || '', detail: pr.detail || '', isDaybook: false, pIdx, ignored: !!pr.ignored }))
+            ];
+            const br = computeSupplyPayBreakdown(liveCombined);
             const aEl = document.getElementById('supTotalAmtEl');
             const pEl = document.getElementById('supTotalPayEl');
             const bEl = document.getElementById('supBalanceEl');
+            const cEl = document.getElementById('supCashTotalEl');
+            const uEl = document.getElementById('supUpiTotalEl');
+            const cfEl = document.getElementById('supCashFootEl');
+            const ufEl = document.getElementById('supUpiFootEl');
             if (aEl) aEl.textContent = '₹' + cur.totalAmount.toFixed(0);
             if (pEl) pEl.textContent = '₹' + cur.totalPayment.toFixed(0);
             if (bEl) bEl.textContent = '₹' + cur.balance.toFixed(0);
+            if (cEl) cEl.textContent = '₹' + br.cashTotal.toFixed(0);
+            if (uEl) uEl.textContent = '₹' + br.upiTotal.toFixed(0);
+            if (cfEl) cfEl.textContent = 'Cash Total: ₹' + br.cashTotal.toFixed(0);
+            if (ufEl) ufEl.textContent = 'UPI Total: ₹' + br.upiTotal.toFixed(0);
           }
 
           document.getElementById('supplyBackBtn').addEventListener('click', openSupplyListModal);
@@ -9197,7 +9478,15 @@
           const addPayBtn = document.getElementById('addSupPayBtn');
           if (addPayBtn) {
             addPayBtn.addEventListener('click', () => {
-              sup.payments.push({ date: todayISO(), payment: '', detail: '', ignored: false });
+              sup.payments.push({ date: todayISO(), payment: '', detail: 'Cash', ignored: false });
+              saveLocalState();
+              renderSupplyDetail();
+            });
+          }
+          const addUpiBtn = document.getElementById('addSupUpiPayBtn');
+          if (addUpiBtn) {
+            addUpiBtn.addEventListener('click', () => {
+              sup.payments.push({ date: todayISO(), payment: '', detail: 'UPI', ignored: false });
               saveLocalState();
               renderSupplyDetail();
             });
@@ -9241,6 +9530,7 @@
               const dbId = e.target.getAttribute('data-sup-db-detail');
               sup.dbDetails[dbId] = e.target.value;
               saveLocalState();
+              recalcSupplyTotals();
             });
           });
 
