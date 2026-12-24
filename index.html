@@ -9059,6 +9059,7 @@
             head: [['#', 'Date', 'Detail', 'Amount']],
             body: itemBody,
             foot: [['', '', 'TOTAL AMOUNT', 'Rs ' + st.totalAmount.toFixed(0)]],
+            showFoot: 'lastPage',
             theme: 'grid',
             styles: { fontSize: 9, cellPadding: 5 },
             headStyles: { fillColor: [245, 158, 11], textColor: [24, 24, 27], fontStyle: 'bold' },
@@ -9087,6 +9088,7 @@
               head: [['#', 'Date', 'Detail', 'Cash Payment']],
               body: buildPayBody(cashActive),
               foot: [['', '', 'CASH PAYMENT TOTAL', 'Rs ' + br.cashTotal.toFixed(0)]],
+              showFoot: 'lastPage',
               theme: 'grid',
               styles: { fontSize: 9, cellPadding: 5 },
               headStyles: { fillColor: [22, 163, 74], textColor: [255, 255, 255], fontStyle: 'bold' },
@@ -9106,6 +9108,7 @@
               head: [['#', 'Date', 'Detail', 'UPI Payment']],
               body: buildPayBody(upiActive),
               foot: [['', '', 'UPI PAYMENT TOTAL', 'Rs ' + br.upiTotal.toFixed(0)]],
+              showFoot: 'lastPage',
               theme: 'grid',
               styles: { fontSize: 9, cellPadding: 5 },
               headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontStyle: 'bold' },
@@ -9126,6 +9129,7 @@
               foot: [
                 ['', '', 'Cash Payment Total: Rs ' + br.cashTotal.toFixed(0) + '  |  UPI Payment Total: Rs ' + br.upiTotal.toFixed(0), 'TOTAL: Rs ' + br.totalPayment.toFixed(0)]
               ],
+              showFoot: 'lastPage',
               theme: 'grid',
               styles: { fontSize: 9, cellPadding: 5 },
               headStyles: { fillColor: [16, 185, 129], textColor: [24, 24, 27], fontStyle: 'bold' },
