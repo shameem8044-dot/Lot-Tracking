@@ -1251,7 +1251,7 @@
     <section id="alterStockWidget" class="hidden shrink-0 bg-[#14171f] rounded-xl border border-orange-500/40 shadow-xl p-2.5 space-y-2"></section>
     <div class="bg-[#14171f] rounded-xl shadow-xl border border-zinc-800 flex-1 min-h-0 flex flex-col overflow-hidden">
       <div id="mainTableScroll" class="table-scroll overflow-x-auto overflow-y-auto flex-1 min-h-[200px]">
-        <table id="mainTableElement" class="w-full border-collapse text-left text-xs sm:text-sm min-w-[1250px]">
+        <table id="mainTableElement" class="w-full border-collapse text-left text-xs sm:text-sm">
           <thead class="bg-amber-500 text-zinc-950 font-extrabold sticky top-0 z-20 uppercase text-xs tracking-wide">
             <tr>
               <th data-col="lotNo" class="sticky-lot px-3 py-2.5 border-b border-r border-amber-600/40 w-24 text-center">Lot no</th>
@@ -3798,7 +3798,7 @@
         const visSet = new Set(rc.visibleCols);
         const tblEl = document.getElementById('mainTableElement');
         if (tblEl) {
-          tblEl.classList.toggle('min-w-[1250px]', rc.isAdmin);
+          tblEl.classList.remove('min-w-[1250px]');
           tblEl.classList.toggle('min-w-full', !rc.isAdmin);
         }
         document.querySelectorAll('#mainTableElement thead th[data-col]').forEach(th => {
@@ -3953,8 +3953,8 @@
             <!-- Lot no (Bold, always visible; inline edit for Admin in Edit Mode) -->
             <td class="${colClass('lotNo')} sticky-lot px-2 py-2 border-r border-zinc-800 text-center">
               ${canEditLotNo
-                ? `<input type="text" data-lot-input="${row.id}" value="${escapeHtml(row.lotNo)}" placeholder="${isFirst ? 'Lot #' : ''}" class="lot-bold w-full min-w-[52px] text-center bg-transparent border border-transparent hover:border-zinc-600 focus:border-amber-400 focus:bg-zinc-900 rounded px-1 py-1 text-amber-400 text-sm focus:outline-none" />`
-                : `<div ${canInlineEdit ? `data-unlock-lot-id="${row.id}"` : ''} class="lot-bold text-amber-400 text-sm py-1 text-center min-w-[48px] ${canInlineEdit ? 'cursor-pointer hover:underline decoration-dotted' : 'select-text'}" title="${canInlineEdit ? 'PIN daal kar Lot No edit karein' : 'Read-only Lot No'}">${escapeHtml(row.lotNo || '-')}${canInlineEdit ? ' <span class="text-[9px] text-zinc-500">🔒</span>' : ''}</div>`}
+                ? `<input type="text" data-lot-input="${row.id}" value="${escapeHtml(row.lotNo)}" placeholder="${isFirst ? 'Lot #' : ''}" class="lot-bold w-full min-w-0 text-center bg-transparent border border-transparent hover:border-zinc-600 focus:border-amber-400 focus:bg-zinc-900 rounded px-1 py-1 text-amber-400 text-sm focus:outline-none" />`
+                : `<div ${canInlineEdit ? `data-unlock-lot-id="${row.id}"` : ''} class="lot-bold text-amber-400 text-sm py-1 text-center min-w-0 ${canInlineEdit ? 'cursor-pointer hover:underline decoration-dotted' : 'select-text'}" title="${canInlineEdit ? 'PIN daal kar Lot No edit karein' : 'Read-only Lot No'}">${escapeHtml(row.lotNo || '-')}${canInlineEdit ? ' <span class="text-[9px] text-zinc-500">🔒</span>' : ''}</div>`}
             </td>
 
             <!-- piece (Click opens entry modal) -->
@@ -5917,7 +5917,7 @@
 
             const onMove = (ev) => {
               const dx = ev.clientX - startX;
-              const newW = Math.max(38, Math.min(320, Math.round(startW + dx)));
+              const newW = Math.max(20, Math.min(320, Math.round(startW + dx)));
               th.style.width = newW + 'px';
               th.style.minWidth = newW + 'px';
             };
@@ -5927,7 +5927,7 @@
               handle.removeEventListener('pointermove', onMove);
               handle.removeEventListener('pointerup', onUp);
               handle.removeEventListener('pointercancel', onUp);
-              const finalW = Math.max(38, Math.min(320, Math.round(th.getBoundingClientRect().width)));
+              const finalW = Math.max(20, Math.min(320, Math.round(th.getBoundingClientRect().width)));
               const prefs = loadHisabColPrefs();
               if (!prefs[type]) prefs[type] = {};
               if (!prefs[type].widths) prefs[type].widths = {};
@@ -7159,7 +7159,7 @@
                     <div class="text-right shrink-0 ml-2">
                       ${h.addedToNext
                         ? '<div class="text-xs font-extrabold text-emerald-400">✓ Clear</div>'
-                        : `<div class="text-xs font-bold text-white">Bal: ₹${Number(h.finalBalance || 0).toFixed(0)}</div>`}
+                        : `<div class="text-xs font-bold text-white">Bal: ₹${getSavedHisabEffectiveBalance(h).toFixed(0)}</div>`}
                       <div class="text-[11px] text-emerald-400 font-semibold">${h.totalPeice} pcs</div>
                     </div>
                   </button>
@@ -7231,7 +7231,7 @@
                     <div class="text-right">
                       ${h.addedToNext
                         ? '<div class="text-xs font-extrabold text-emerald-400">✓ Clear</div>'
-                        : `<div class="text-xs font-bold text-slate-900">Bal: ₹${Number(h.finalBalance || 0).toFixed(0)}</div>`}
+                        : `<div class="text-xs font-bold text-slate-900">Bal: ₹${getSavedHisabEffectiveBalance(h).toFixed(0)}</div>`}
                       <div class="text-[11px] text-emerald-700 font-semibold">${h.totalPeice} pcs</div>
                     </div>
                   </button>
@@ -7248,6 +7248,19 @@
             openSavedHisabDetail(id);
           });
         });
+      }
+
+      function getSavedHisabPostPaidTotal(h) {
+        if (!h || !Array.isArray(h.postSavePayments)) return 0;
+        return h.postSavePayments.reduce((s, p) => s + (parseFloat(p.payment) || 0), 0);
+      }
+
+      function getSavedHisabEffectiveBalance(h) {
+        const base = Number(h?.finalBalance || 0);
+        if (Array.isArray(h?.postSavePayments) && h.postSavePayments.length > 0) {
+          return base - getSavedHisabPostPaidTotal(h);
+        }
+        return base;
       }
 
       function openSavedHisabDetail(id, isUnlocked) {
@@ -7365,7 +7378,7 @@
             <div class="col-span-2 sm:col-span-1 p-2.5 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-between gap-2">
               <div>
                 <div class="text-[11px] text-zinc-900 font-bold">Final Balance${h.addedToNext ? ' (Clear)' : ''}</div>
-                <div id="savedHisabFinalBal" class="text-lg font-extrabold text-zinc-950">₹${Number(h.finalBalance || 0).toFixed(0)}</div>
+                <div id="savedHisabFinalBal" class="text-lg font-extrabold text-zinc-950">₹${getSavedHisabEffectiveBalance(h).toFixed(0)}</div>
               </div>
               ${(rc.isAdmin && appMode !== 'view') ? `
               <button id="savedAddedToNextBtn" type="button" class="no-print px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition shrink-0 ${h.addedToNext ? 'bg-emerald-600 border-emerald-700 text-white shadow' : 'bg-zinc-950 hover:bg-zinc-900 border-zinc-800 text-amber-300'}">
@@ -7556,7 +7569,7 @@
             const meta = state.hisabMeta[h.dept][h.name];
             const currLast = parseFloat(meta.lastBalance) || 0;
             if (!h.addedToNext) {
-              const balAmt = Number(h.finalBalance || 0);
+              const balAmt = getSavedHisabEffectiveBalance(h);
               meta.lastBalance = String(currLast + balAmt);
               h.addedToNext = true;
               h.addedToNextAmount = balAmt;
@@ -7624,7 +7637,7 @@
           const faEl = document.getElementById('savedFooterAmt'); if (faEl) faEl.textContent = '₹' + tAmt.toFixed(0);
           const pbEl = document.getElementById('savedPcsBal'); if (pbEl) pbEl.textContent = h.pcsBal + ' pcs';
           document.getElementById('savedHisabTotalPay').textContent = '₹' + h.totalPayment.toFixed(0);
-          document.getElementById('savedHisabFinalBal').textContent = '₹' + h.finalBalance.toFixed(0);
+          document.getElementById('savedHisabFinalBal').textContent = '₹' + getSavedHisabEffectiveBalance(h).toFixed(0);
           const openPostEl = document.getElementById('postLedgerOpeningVal');
           if (openPostEl) openPostEl.textContent = '₹' + h.finalBalance.toFixed(0);
           if (typeof recalcPostSaveLedger === 'function') recalcPostSaveLedger();
@@ -7646,6 +7659,7 @@
           const rBalEl = document.getElementById('postLedgerRemainingBal'); if (rBalEl) rBalEl.textContent = '₹' + run.toFixed(0);
           const fPayEl = document.getElementById('postLedgerFooterPay'); if (fPayEl) fPayEl.textContent = '₹' + paidSum.toFixed(0);
           const fBalEl = document.getElementById('postLedgerFooterBal'); if (fBalEl) fBalEl.textContent = '₹' + run.toFixed(0);
+          const topFinalBalEl = document.getElementById('savedHisabFinalBal'); if (topFinalBalEl) topFinalBalEl.textContent = '₹' + getSavedHisabEffectiveBalance(h).toFixed(0);
           saveLocalState();
         }
 
@@ -8702,7 +8716,7 @@
 
             const onMove = (ev) => {
               const dx = ev.clientX - startX;
-              const newW = Math.max(36, Math.min(340, Math.round(startW + dx)));
+              const newW = Math.max(20, Math.min(340, Math.round(startW + dx)));
               th.style.width = newW + 'px';
               th.style.minWidth = newW + 'px';
             };
@@ -8711,7 +8725,7 @@
               handle.removeEventListener('pointermove', onMove);
               handle.removeEventListener('pointerup', onUp);
               handle.removeEventListener('pointercancel', onUp);
-              const finalW = Math.max(36, Math.min(340, Math.round(th.getBoundingClientRect().width)));
+              const finalW = Math.max(20, Math.min(340, Math.round(th.getBoundingClientRect().width)));
               const prefs = loadHisabColPrefs();
               if (!prefs[prefKey]) prefs[prefKey] = {};
               if (!prefs[prefKey].widths) prefs[prefKey].widths = {};
@@ -10957,7 +10971,7 @@
           pcsBal = Number(h.pcsBal || 0);
           pcsBalAmt = Number(h.pcsBalAmount || 0);
           totalPayment = Number(h.totalPayment || 0);
-          finalBalance = Number(h.finalBalance || 0);
+          finalBalance = getSavedHisabEffectiveBalance(h);
         } else {
           const meta = state.hisabMeta[type]?.[name] || { lastBalance: '', entries: {}, paymentRows: [] };
           const matchingRows = getUnpaidDeptRows(type, name).filter(r => !(meta.entries[r.id]?.ignored));
@@ -11158,7 +11172,7 @@
             totalAmount = Number(h.totalAmount || 0);
             lastBalance = Number(h.lastBalance || 0);
             totalPayment = Number(h.totalPayment || 0);
-            finalBalance = Number(h.finalBalance || 0);
+            finalBalance = getSavedHisabEffectiveBalance(h);
 
             if (isStage) {
               head = [isTanki
@@ -14026,15 +14040,33 @@
         }
 
         if (cfg && cfg.widths && typeof cfg.widths === 'object') {
+          const widthMap = {};
           Array.from(theadRow.children).forEach(th => {
             const origIdx = th.getAttribute('data-ucol-idx');
             const w = Number(cfg.widths[origIdx]);
-            if (w >= 40) {
+            if (w >= 20) {
+              widthMap[origIdx] = w;
               th.style.width = w + 'px';
               th.style.minWidth = w + 'px';
               th.style.maxWidth = w + 'px';
+              th.style.overflow = 'hidden';
             }
           });
+          if (Object.keys(widthMap).length) {
+            table.style.tableLayout = 'fixed';
+            table.querySelectorAll('tbody tr, tfoot tr').forEach(tr => {
+              Array.from(tr.children).forEach(td => {
+                const origIdx = td.getAttribute('data-ucol-idx');
+                const w = widthMap[origIdx];
+                if (w >= 20) {
+                  td.style.width = w + 'px';
+                  td.style.minWidth = w + 'px';
+                  td.style.maxWidth = w + 'px';
+                  td.style.overflow = 'hidden';
+                }
+              });
+            });
+          }
         }
       }
 
@@ -14053,7 +14085,7 @@
         curThs.forEach(th => {
           const id = parseInt(th.getAttribute('data-ucol-idx'), 10);
           labelMap[id] = _getThLabel(th);
-          if (!workingWidths[id]) workingWidths[id] = Math.max(48, Math.round(th.getBoundingClientRect().width || 80));
+          if (!workingWidths[id]) workingWidths[id] = Math.max(20, Math.round(th.getBoundingClientRect().width || 80));
         });
 
         let overlay = document.getElementById('universalColMgrOverlay');
@@ -14083,7 +14115,7 @@
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
                       <button type="button" data-ucol-wdec="${origId}" class="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold">−</button>
-                      <input type="number" min="40" max="500" data-ucol-winp="${origId}" value="${workingWidths[origId]}" class="w-12 text-center bg-zinc-900 border border-zinc-600 rounded px-1 py-0.5 text-[11px] font-bold text-amber-300" />
+                      <input type="number" min="20" max="500" data-ucol-winp="${origId}" value="${workingWidths[origId]}" class="w-12 text-center bg-zinc-900 border border-zinc-600 rounded px-1 py-0.5 text-[11px] font-bold text-amber-300" />
                       <button type="button" data-ucol-winc="${origId}" class="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold">+</button>
                       <button type="button" data-ucol-up="${pos}" ${pos === 0 ? 'disabled' : ''} class="w-6 h-6 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-30 text-white text-[10px] font-bold">▲</button>
                       <button type="button" data-ucol-dn="${pos}" ${pos === workingOrder.length - 1 ? 'disabled' : ''} class="w-6 h-6 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-30 text-white text-[10px] font-bold">▼</button>
@@ -14123,7 +14155,7 @@
           overlay.querySelectorAll('[data-ucol-wdec]').forEach(btn => {
             btn.addEventListener('click', () => {
               const id = btn.getAttribute('data-ucol-wdec');
-              workingWidths[id] = Math.max(40, (Number(workingWidths[id]) || 80) - 10);
+              workingWidths[id] = Math.max(20, (Number(workingWidths[id]) || 80) - 10);
               renderMgr();
             });
           });
@@ -14138,7 +14170,7 @@
             inp.addEventListener('input', () => {
               const id = inp.getAttribute('data-ucol-winp');
               const v = parseInt(inp.value, 10);
-              if (v >= 40 && v <= 500) workingWidths[id] = v;
+              if (v >= 20 && v <= 500) workingWidths[id] = v;
             });
           });
           document.getElementById('ucolResetBtn').addEventListener('click', () => {
@@ -14148,10 +14180,18 @@
             for (let i = 0; i < count; i++) defOrder.push(i);
             _applyOrderToRow(theadRow, defOrder);
             table.querySelectorAll('tbody tr, tfoot tr').forEach(tr => _applyOrderToRow(tr, defOrder));
+            table.style.tableLayout = '';
             Array.from(theadRow.children).forEach(th => {
               th.style.width = '';
               th.style.minWidth = '';
               th.style.maxWidth = '';
+              th.style.overflow = '';
+            });
+            table.querySelectorAll('tbody td, tfoot td').forEach(td => {
+              td.style.width = '';
+              td.style.minWidth = '';
+              td.style.maxWidth = '';
+              td.style.overflow = '';
             });
             close();
             showToast('↺ Columns default order & size par reset ho gaye!');
@@ -14194,7 +14234,7 @@
             const onMove = (ev) => {
               if (!resizing) return;
               const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
-              const nw = Math.max(42, Math.min(520, Math.round(startW + (cx - startX))));
+              const nw = Math.max(20, Math.min(520, Math.round(startW + (cx - startX))));
               th.style.width = nw + 'px';
               th.style.minWidth = nw + 'px';
               th.style.maxWidth = nw + 'px';
@@ -14209,7 +14249,7 @@
               document.removeEventListener('touchend', onUp);
               const key = _getTableUcolKey(table);
               const origIdx = th.getAttribute('data-ucol-idx');
-              const finalW = Math.max(42, Math.round(th.getBoundingClientRect().width || startW));
+              const finalW = Math.max(20, Math.round(th.getBoundingClientRect().width || startW));
               if (key && origIdx !== null) {
                 if (!_ucolCfg[key]) {
                   _ucolCfg[key] = {
